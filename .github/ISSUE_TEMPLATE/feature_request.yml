@@ -1,0 +1,40 @@
+name: Feature request
+description: Suggest an improvement or integration.
+title: "[Feature]: "
+labels: ["enhancement"]
+body:
+  - type: textarea
+    id: problem
+    attributes:
+      label: Problem
+      description: What workflow should this improve?
+    validations:
+      required: true
+  - type: textarea
+    id: proposal
+    attributes:
+      label: Proposal
+      description: What would you like to change or add?
+    validations:
+      required: true
+  - type: dropdown
+    id: area
+    attributes:
+      label: Area
+      options:
+        - bridge-server
+        - sdk-js
+        - sdk-python
+        - simulator
+        - dashboard
+        - documentation
+        - other
+    validations:
+      required: true
+  - type: checkboxes
+    id: responsible-use
+    attributes:
+      label: Responsible use
+      options:
+        - label: This feature is intended for authorized automation and does not depend on evading access controls.
+          required: true

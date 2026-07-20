@@ -1,0 +1,47 @@
+name: Bug report
+description: Report a reproducible problem in Web Agent Proxy.
+title: "[Bug]: "
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: Thanks for taking the time to report a bug.
+  - type: input
+    id: package
+    attributes:
+      label: Package or area
+      description: Which package is affected?
+      placeholder: bridge-server, sdk-js, sdk-python, simulator, dashboard
+    validations:
+      required: true
+  - type: textarea
+    id: description
+    attributes:
+      label: What happened?
+      description: Describe the problem and expected behavior.
+    validations:
+      required: true
+  - type: textarea
+    id: repro
+    attributes:
+      label: Reproduction steps
+      description: Include commands, configuration, and the smallest example that reproduces the issue.
+      placeholder: |
+        1. Run ...
+        2. Send ...
+        3. See ...
+    validations:
+      required: true
+  - type: textarea
+    id: logs
+    attributes:
+      label: Logs or screenshots
+      description: Paste relevant logs. Remove secrets, cookies, and tokens.
+      render: text
+  - type: checkboxes
+    id: responsible-use
+    attributes:
+      label: Responsible use
+      options:
+        - label: This report does not include instructions for unauthorized access or misuse.
+          required: true

@@ -55,6 +55,8 @@ class WebAgentProxyClient:
         headers: Optional[Dict[str, str]] = None,
         cookies: Optional[List[Dict[str, Any]]] = None,
         client_id: Optional[str] = None,
+        failover_retries: Optional[int] = None,
+        idempotent: Optional[bool] = None,
     ) -> ProxyResponse:
         """Routes a web request through a registered browser client."""
         target_client_id = client_id or self.default_client_id or "auto"
@@ -62,6 +64,10 @@ class WebAgentProxyClient:
         payload = {
             "clientId": target_client_id,
         }
+        if failover_retries is not None:
+            payload["failoverRetries"] = failover_retries
+        if idempotent is not None:
+            payload["idempotent"] = idempotent
 
         req_headers = headers or {}
         req_cookies = cookies or []
@@ -151,6 +157,8 @@ class WebAgentProxyClient:
         headers: Optional[Dict[str, str]] = None,
         cookies: Optional[List[Dict[str, Any]]] = None,
         client_id: Optional[str] = None,
+        failover_retries: Optional[int] = None,
+        idempotent: Optional[bool] = None,
     ) -> str:
         """Helper method to scrape the raw HTML of a web page."""
         res = self.request(
@@ -160,6 +168,8 @@ class WebAgentProxyClient:
             headers=headers,
             cookies=cookies,
             client_id=client_id,
+            failover_retries=failover_retries,
+            idempotent=idempotent,
         )
         return res.content or ""
 
@@ -170,6 +180,8 @@ class WebAgentProxyClient:
         headers: Optional[Dict[str, str]] = None,
         cookies: Optional[List[Dict[str, Any]]] = None,
         client_id: Optional[str] = None,
+        failover_retries: Optional[int] = None,
+        idempotent: Optional[bool] = None,
     ) -> str:
         """Helper method to capture a screenshot of a web page (returns base64 data URI)."""
         res = self.request(
@@ -179,5 +191,7 @@ class WebAgentProxyClient:
             headers=headers,
             cookies=cookies,
             client_id=client_id,
+            failover_retries=failover_retries,
+            idempotent=idempotent,
         )
         return res.screenshot or ""

@@ -9,7 +9,21 @@
     "test": "npm run build && node --test \"test/*.test.mjs\"",
     "prepublishOnly": "npm run build"
   },
+  "peerDependencies": {
+    "@langchain/core": ">=0.3.0",
+    "zod": ">=3.22.0"
+  },
+  "peerDependenciesMeta": {
+    "@langchain/core": {
+      "optional": true
+    },
+    "zod": {
+      "optional": true
+    }
+  },
   "devDependencies": {
-    "typescript": "^5.3.3"
+    "@langchain/core": "^1.2.3",
+    "typescript": "^5.3.3",
+    "zod": "^4.4.3"
   }
 }

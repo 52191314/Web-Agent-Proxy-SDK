@@ -1,26 +1,70 @@
+import crypto from "crypto";
 import { chromium, Browser } from "playwright";
 import WebSocket from "ws";
 import { deriveKey, encryptPayload, decryptPayload } from "./crypto-helper.js";
+import {
+  createBinaryFrame,
+  getContextOptions,
+  readPositiveIntegerEnv,
+} from "./helpers.js";
 
 const BRIDGE_WS_URL = process.env.BRIDGE_WS_URL || "ws://localhost:8080/ws";
-const SIMULATOR_ID = process.env.SIMULATOR_ID || `sim_desktop_${Math.random().toString(36).substring(2, 9)}`;
+const SIMULATOR_ID =
+  process.env.SIMULATOR_ID || `sim_desktop_${crypto.randomBytes(4).toString("hex")}`;
 const ENCRYPTION_KEY = process.env.ENCRYPTION_KEY;
+const RUNNER_NAME = process.env.RUNNER_NAME || "Playwright Local Simulator";
+const RUNNER_PLATFORM =
+  process.env.RUNNER_PLATFORM || (process.env.MOBILE_VIEWPORT === "true" ? "mobile" : "desktop");
+const ENABLE_BINARY_SCREENSHOTS = process.env.BINARY_SCREENSHOTS !== "false";
+const BINARY_CHUNK_BYTES = readPositiveIntegerEnv("BINARY_CHUNK_BYTES", 64 * 1024);
 
 let browserInstance: Browser | null = null;
+let activeSocket: WebSocket | null = null;
+let reconnectTimer: NodeJS.Timeout | null = null;
+let isShuttingDown = false;
+
+function sendBinaryScreenshotResponse(
+  ws: WebSocket,
+  requestId: string,
+  payload: Record<string, unknown>,
+  screenshotBuffer: Buffer
+) {
+  ws.send(JSON.stringify({
+    type: "RESPONSE_BINARY_START",
+    requestId,
+    field: "screenshot",
+    mimeType: "image/png",
+    payload,
+  }));
+
+  for (let offset = 0; offset < screenshotBuffer.length; offset += BINARY_CHUNK_BYTES) {
+    const chunk = screenshotBuffer.subarray(offset, offset + BINARY_CHUNK_BYTES);
+    ws.send(createBinaryFrame(requestId, chunk));
+  }
+
+  ws.send(JSON.stringify({ type: "RESPONSE_BINARY_END", requestId }));
+}
 
 async function getBrowser(): Promise<Browser> {
   if (!browserInstance) {
     console.log("[Simulator] Launching Chromium instance...");
     browserInstance = await chromium.launch({
       headless: process.env.HEADLESS !== "false",
+      channel: process.env.PLAYWRIGHT_CHANNEL,
+      args: process.env.PLAYWRIGHT_ARGS?.split(" ").filter(Boolean),
     });
   }
   return browserInstance;
 }
 
 function connectToBridge() {
+  if (isShuttingDown) {
+    return;
+  }
+
   console.log(`[Simulator] Connecting to Bridge Server at ${BRIDGE_WS_URL}...`);
   const ws = new WebSocket(BRIDGE_WS_URL);
+  activeSocket = ws;
 
   let pingInterval: NodeJS.Timeout;
 
@@ -34,8 +78,15 @@ function connectToBridge() {
         role: "BROWSER",
         clientId: SIMULATOR_ID,
         metadata: {
-          name: "Playwright Local Simulator",
-          platform: "desktop",
+          name: RUNNER_NAME,
+          platform: RUNNER_PLATFORM,
+          userAgent: process.env.USER_AGENT,
+        },
+        capabilities: {
+          actions: ["scrape", "screenshot"],
+          binaryScreenshots: ENABLE_BINARY_SCREENSHOTS,
+          encryptedPayloads: Boolean(ENCRYPTION_KEY),
+          mobileViewport: RUNNER_PLATFORM === "mobile" || process.env.MOBILE_VIEWPORT === "true",
         },
       })
     );
@@ -60,7 +111,7 @@ function connectToBridge() {
         const { requestId } = message;
         
         try {
-          const { payload, encrypted, iv, tag, data: encryptedData } = message;
+          const { payload, encrypted, iv, tag, data: encryptedData, transport = {} } = message;
           let finalPayload = payload;
 
           if (encrypted) {
@@ -86,65 +137,79 @@ function connectToBridge() {
             const browser = await getBrowser();
             
             console.log(`[Simulator] [${requestId}] Creating isolated context...`);
-            const context = await browser.newContext({
-              viewport: { width: 1280, height: 800 },
-            });
+            const context = await browser.newContext(
+              getContextOptions({ ...process.env, RUNNER_PLATFORM })
+            );
 
-            if (cookies && cookies.length > 0) {
-              console.log(`[Simulator] [${requestId}] Seeding ${cookies.length} cookies...`);
-              await context.addCookies(cookies);
+            try {
+              if (cookies && cookies.length > 0) {
+                console.log(`[Simulator] [${requestId}] Seeding ${cookies.length} cookies...`);
+                await context.addCookies(cookies);
+              }
+
+              console.log(`[Simulator] [${requestId}] Spawning new page...`);
+              const page = await context.newPage();
+
+              if (headers && Object.keys(headers).length > 0) {
+                console.log(`[Simulator] [${requestId}] Setting ${Object.keys(headers).length} custom headers...`);
+                await page.setExtraHTTPHeaders(headers);
+              }
+
+              console.log(`[Simulator] [${requestId}] Navigating to URL: ${url}...`);
+              const response = await page.goto(url, {
+                waitUntil: "load",
+                timeout: 25000,
+              });
+
+              console.log(`[Simulator] [${requestId}] Settling scripts...`);
+              await page.waitForTimeout(2000);
+
+              const status = response ? response.status() : 200;
+              const respHeaders = response ? response.headers() : {};
+              const activeCookies = await context.cookies();
+
+              const resultPayload: any = {
+                status,
+                headers: respHeaders,
+                cookies: activeCookies,
+              };
+              let binaryScreenshot: Buffer | undefined;
+
+              if (action === "scrape") {
+                console.log(`[Simulator] [${requestId}] Scraping HTML content...`);
+                resultPayload.content = await page.content();
+              } else if (action === "screenshot") {
+                console.log(`[Simulator] [${requestId}] Taking page screenshot...`);
+                const screenshotBuffer = await page.screenshot({
+                  type: "png",
+                  fullPage: process.env.FULL_PAGE_SCREENSHOT !== "false",
+                });
+                resultPayload.content = await page.content();
+
+                if (transport.binaryScreenshots && ENABLE_BINARY_SCREENSHOTS && !encrypted) {
+                  binaryScreenshot = screenshotBuffer;
+                } else {
+                  resultPayload.screenshot = `data:image/png;base64,${screenshotBuffer.toString("base64")}`;
+                }
+              }
+
+              return { resultPayload, binaryScreenshot };
+            } finally {
+              console.log(`[Simulator] [${requestId}] Closing context...`);
+              await context.close();
             }
-
-            console.log(`[Simulator] [${requestId}] Spawning new page...`);
-            const page = await context.newPage();
-
-            if (headers && Object.keys(headers).length > 0) {
-              console.log(`[Simulator] [${requestId}] Setting ${Object.keys(headers).length} custom headers...`);
-              await page.setExtraHTTPHeaders(headers);
-            }
-
-            console.log(`[Simulator] [${requestId}] Navigating to URL: ${url}...`);
-            const response = await page.goto(url, {
-              waitUntil: "load",
-              timeout: 25000,
-            });
-
-            console.log(`[Simulator] [${requestId}] Settling scripts...`);
-            await page.waitForTimeout(2000);
-
-            const status = response ? response.status() : 200;
-            const respHeaders = response ? response.headers() : {};
-            const activeCookies = await context.cookies();
-
-            const resultPayload: any = {
-              status,
-              headers: respHeaders,
-              cookies: activeCookies,
-            };
-
-            if (action === "scrape") {
-              console.log(`[Simulator] [${requestId}] Scraping HTML content...`);
-              resultPayload.content = await page.content();
-            } else if (action === "screenshot") {
-              console.log(`[Simulator] [${requestId}] Taking page screenshot...`);
-              const screenshotBuffer = await page.screenshot({ type: "png" });
-              resultPayload.screenshot = `data:image/png;base64,${screenshotBuffer.toString("base64")}`;
-              resultPayload.content = await page.content();
-            }
-
-            console.log(`[Simulator] [${requestId}] Closing context...`);
-            await context.close();
-            return resultPayload;
           };
 
           const timeoutPromise = new Promise<never>((_, reject) =>
             setTimeout(() => reject(new Error("Simulator Request Timeout (35s)")), 35000)
           );
 
-          const resultPayload = await Promise.race([runScrape(), timeoutPromise]);
+          const { resultPayload, binaryScreenshot } = await Promise.race([runScrape(), timeoutPromise]);
 
           // Respond back
-          if (encrypted && ENCRYPTION_KEY) {
+          if (binaryScreenshot) {
+            sendBinaryScreenshotResponse(ws, requestId, resultPayload, binaryScreenshot);
+          } else if (encrypted && ENCRYPTION_KEY) {
             const key = deriveKey(ENCRYPTION_KEY);
             const encryptedResponse = encryptPayload(JSON.stringify(resultPayload), key);
             ws.send(
@@ -187,9 +252,18 @@ function connectToBridge() {
   });
 
   ws.on("close", () => {
-    console.log("[Simulator] Socket disconnected. Reconnecting in 3s...");
     clearInterval(pingInterval);
-    setTimeout(connectToBridge, 3000);
+    if (activeSocket === ws) {
+      activeSocket = null;
+    }
+    if (isShuttingDown) {
+      return;
+    }
+    console.log("[Simulator] Socket disconnected. Reconnecting in 3s...");
+    if (reconnectTimer) {
+      clearTimeout(reconnectTimer);
+    }
+    reconnectTimer = setTimeout(connectToBridge, 3000);
   });
 
   ws.on("error", (err) => {
@@ -201,11 +275,33 @@ function connectToBridge() {
 // Start Simulator
 connectToBridge();
 
-// Cleanup on shutdown
-process.on("SIGINT", async () => {
-  console.log("[Simulator] Shutting down...");
+async function shutdown(signal: string) {
+  if (isShuttingDown) {
+    return;
+  }
+  isShuttingDown = true;
+  console.log(`[Simulator] Received ${signal}. Shutting down...`);
+
+  if (reconnectTimer) {
+    clearTimeout(reconnectTimer);
+    reconnectTimer = null;
+  }
+
+  if (activeSocket && activeSocket.readyState === WebSocket.OPEN) {
+    activeSocket.close(1000, "Simulator shutting down");
+  }
+
   if (browserInstance) {
     await browserInstance.close();
+    browserInstance = null;
   }
+
   process.exit(0);
+}
+
+process.on("SIGINT", () => {
+  void shutdown("SIGINT");
+});
+process.on("SIGTERM", () => {
+  void shutdown("SIGTERM");
 });

@@ -4,11 +4,12 @@ import {
   DEFAULT_QUEUE_TIMEOUT_MS,
   dequeueMatchingQueuedRequest,
   formatQueueTimeoutMessage,
+  isQueuedRequestEligible,
   selectIdleBrowserForPolicy,
 } from "../dist/routing.js";
 
-function browser(id, status = "idle") {
-  return { id, status };
+function browser(id, status = "idle", extras = {}) {
+  return { id, status, ...extras };
 }
 
 function queuedRequest(requestId, clientId) {
@@ -56,15 +57,27 @@ test("random selection can be made deterministic for tests", () => {
   assert.equal(selection.nextRoundRobinIndex, 2);
 });
 
-test("least-connections currently selects the first idle browser", () => {
+test("least-connections prefers lower in-flight then lower lifetime load", () => {
   const browsers = [
-    browser("br-a", "busy"),
-    browser("br-b"),
-    browser("br-c"),
+    browser("br-a", "busy", { inflightRequests: 2, totalRequests: 1 }),
+    browser("br-b", "idle", { inflightRequests: 0, totalRequests: 10 }),
+    browser("br-c", "idle", { inflightRequests: 0, totalRequests: 2 }),
+    browser("br-d", "idle", { inflightRequests: 1, totalRequests: 0 }),
   ];
-  const selection = selectIdleBrowserForPolicy(browsers, "least-connections", 0);
 
-  assert.equal(selection.browser?.id, "br-b");
+  const selection = selectIdleBrowserForPolicy(browsers, "least-connections", 0);
+  assert.equal(selection.browser?.id, "br-c");
+});
+
+test("least-connections breaks ties with average latency then id", () => {
+  const browsers = [
+    browser("br-z", "idle", { inflightRequests: 0, totalRequests: 5, averageLatencyMs: 200 }),
+    browser("br-a", "idle", { inflightRequests: 0, totalRequests: 5, averageLatencyMs: 50 }),
+    browser("br-m", "idle", { inflightRequests: 0, totalRequests: 5, averageLatencyMs: 50 }),
+  ];
+
+  const selection = selectIdleBrowserForPolicy(browsers, "least-connections", 0);
+  assert.equal(selection.browser?.id, "br-a");
 });
 
 test("dequeues the first request eligible for a browser", () => {
@@ -78,6 +91,26 @@ test("dequeues the first request eligible for a browser", () => {
 
   assert.equal(selected?.requestId, "req-auto");
   assert.deepEqual(queue.map(item => item.requestId), ["req-specific-other", "req-specific"]);
+});
+
+test("queue eligibility respects failover exclusions", () => {
+  const queued = {
+    ...queuedRequest("req-auto", "auto"),
+    excludedBrowserIds: new Set(["br-a"]),
+  };
+
+  assert.equal(isQueuedRequestEligible(queued, browser("br-a")), false);
+  assert.equal(isQueuedRequestEligible(queued, browser("br-b")), true);
+});
+
+test("queue eligibility can use runtime health predicates", () => {
+  const queued = {
+    ...queuedRequest("req-auto", "auto"),
+    isBrowserEligible: item => item.healthState !== "unhealthy",
+  };
+
+  assert.equal(isQueuedRequestEligible(queued, { ...browser("br-a"), healthState: "unhealthy" }), false);
+  assert.equal(isQueuedRequestEligible(queued, { ...browser("br-b"), healthState: "healthy" }), true);
 });
 
 test("does not dequeue for busy browsers", () => {

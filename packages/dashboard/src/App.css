@@ -91,6 +91,13 @@
   -webkit-text-fill-color: transparent;
 }
 
+.stat-footnote {
+  color: var(--text-muted);
+  font-size: 0.78rem;
+  margin-top: 8px;
+  text-transform: capitalize;
+}
+
 .stat-card.cyan-theme:hover {
   border-color: rgba(0, 242, 254, 0.3);
 }
@@ -149,21 +156,38 @@
   border-color: rgba(255, 255, 255, 0.08);
 }
 
+@media (max-width: 640px) {
+  .client-item {
+    align-items: flex-start;
+    flex-direction: column;
+    gap: 12px;
+  }
+
+  .client-health {
+    justify-content: flex-start;
+  }
+}
+
 .client-info {
   display: flex;
   flex-direction: column;
   gap: 4px;
+  min-width: 0;
 }
 
 .client-name {
   font-weight: 500;
   font-size: 0.95rem;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 .client-id {
   font-family: 'JetBrains Mono', monospace;
   font-size: 0.8rem;
   color: var(--text-secondary);
+  overflow-wrap: anywhere;
 }
 
 .client-tag {
@@ -174,6 +198,55 @@
   border-radius: 4px;
   margin-left: 8px;
   font-weight: 600;
+}
+
+.client-tag.neutral {
+  background: rgba(255, 255, 255, 0.06);
+  color: var(--text-secondary);
+}
+
+.client-health {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 8px;
+  flex-shrink: 0;
+}
+
+.health-pill {
+  border-radius: 20px;
+  font-size: 0.72rem;
+  font-weight: 700;
+  letter-spacing: 0.3px;
+  padding: 3px 8px;
+}
+
+.health-pill.healthy {
+  background: rgba(57, 255, 20, 0.12);
+  color: var(--accent-green);
+}
+
+.health-pill.degraded {
+  background: rgba(255, 193, 7, 0.14);
+  color: #ffc107;
+}
+
+.health-pill.unhealthy {
+  background: rgba(255, 56, 56, 0.14);
+  color: var(--accent-red);
+}
+
+.client-latency,
+.client-error {
+  color: var(--text-muted);
+  font-size: 0.78rem;
+}
+
+.client-error {
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .empty-state {
@@ -247,6 +320,16 @@
 
 .log-method.GET { background: rgba(0, 242, 254, 0.15); color: var(--accent-cyan); }
 .log-method.POST { background: rgba(157, 78, 221, 0.15); color: var(--accent-purple); }
+.log-method.DECRYPT { background: rgba(157, 78, 221, 0.15); color: var(--accent-purple); }
+
+.log-flag {
+  border: 1px solid rgba(157, 78, 221, 0.35);
+  border-radius: 4px;
+  color: var(--accent-purple);
+  font-size: 0.68rem;
+  font-weight: 700;
+  padding: 2px 5px;
+}
 
 .log-url {
   font-family: 'JetBrains Mono', monospace;

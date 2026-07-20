@@ -137,6 +137,53 @@ test("request encrypts payloads and decrypts encrypted responses", async () => {
   assert.equal(result.screenshot, "data:image/png;base64,abc");
 });
 
+test("request can send failover retry metadata outside the encrypted payload", async () => {
+  const clearUrl = "https://example.com/private";
+  const key = deriveKey("shared-secret");
+
+  globalThis.fetch = async (_input, init = {}) => {
+    const bodyText = init.body;
+    const body = JSON.parse(bodyText);
+
+    assert.equal(body.failoverRetries, 2);
+    assert.equal(body.idempotent, true);
+    assert.equal(bodyText.includes(clearUrl), false);
+
+    const decryptedRequest = JSON.parse(decryptPayload(body.data, key, body.iv, body.tag));
+    assert.equal(decryptedRequest.url, clearUrl);
+
+    const encryptedResponse = encryptPayload(
+      JSON.stringify({
+        status: 200,
+        headers: {},
+        content: "<html>ok</html>",
+      }),
+      key
+    );
+
+    return {
+      ok: true,
+      statusText: "OK",
+      json: async () => ({
+        encrypted: true,
+        ...encryptedResponse,
+      }),
+    };
+  };
+
+  const client = new WebAgentProxyClient({
+    bridgeUrl: "http://bridge.test",
+    encryptionKey: "shared-secret",
+  });
+
+  const result = await client.request(clearUrl, {
+    failoverRetries: 2,
+    idempotent: true,
+  });
+
+  assert.equal(result.content, "<html>ok</html>");
+});
+
 test("request surfaces bridge error payloads", async () => {
   globalThis.fetch = async () => ({
     ok: false,

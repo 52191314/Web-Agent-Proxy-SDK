@@ -20,6 +20,14 @@ out/
 # AI agent tooling (opencode, etc.)
 .agents/
 
+# Local-only strategy / audit notes — never publish
+.internal/
+CRITICAL_AUDIT.md
+CODEX_OSS_GRANT_AUDIT.md
+REAL_WORLD_TEST_REPORT.md
+*_GRANT*.md
+*_AUDIT*.md
+
 # Logs
 npm-debug.log*
 yarn-debug.log*

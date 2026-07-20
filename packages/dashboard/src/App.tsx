@@ -47,7 +47,7 @@ interface RequestLog {
   url: string;
   method: string;
   action: string;
-  status: "pending" | "success" | "failed";
+  status: "pending" | "success" | "failed" | "awaiting_human";
   statusCode?: number;
   latency?: number;
   error?: string;
@@ -230,17 +230,17 @@ export default function App() {
 
       {/* Stats Strip */}
       <section className="stats-strip">
-        <div className="glass-panel stat-card cyan-theme">
+        <div className="glass-panel stat-card azure-theme">
           <span className="stat-label">Total Requests</span>
           <span className="stat-value">{stats.totalRequests}</span>
         </div>
         <div className="glass-panel stat-card">
           <span className="stat-label">Success Rate</span>
-          <span className="stat-value" style={{ color: successRate > 80 ? "var(--accent-green)" : "var(--accent-red)" }}>
+          <span className={`stat-value ${successRate > 80 ? "stat-value-solid" : "stat-value-muted"}`}>
             {successRate}%
           </span>
         </div>
-        <div className="glass-panel stat-card purple-theme">
+        <div className="glass-panel stat-card azure-theme">
           <span className="stat-label">Active Runners</span>
           <span className="stat-value">{healthyRunners}</span>
           <span className="stat-footnote">{unavailableRunners} unavailable</span>
@@ -463,22 +463,17 @@ export default function App() {
                         <span className={`log-method ${log.method}`}>
                           {log.method}
                         </span>
-                        {false && log.encrypted && (
-                          <span style={{ fontSize: "0.95rem", color: "var(--accent-purple)", marginRight: 4 }} title="End-to-End Encrypted">
-                            🔒
-                          </span>
-                        )}
                         {log.encrypted && <span className="log-flag" title="End-to-End Encrypted">E2EE</span>}
                         {log.binaryTransport && (
                           <span className="log-flag" title="Screenshot transported over binary WebSocket frames">BIN</span>
                         )}
-                        <span className="log-url" style={{ color: log.encrypted ? "var(--accent-purple)" : "inherit" }} title={log.url}>
+                        <span className={`log-url${log.encrypted ? " encrypted" : ""}`} title={log.url}>
                           {log.url}
                         </span>
                       </div>
                       <div style={{ display: "flex", alignItems: "center", gap: 12 }}>
                         <span className={`log-status ${log.status}`}>
-                          {log.status.toUpperCase()}
+                          {log.status === "awaiting_human" ? "AWAITING HUMAN" : log.status.toUpperCase()}
                           {log.statusCode ? ` (${log.statusCode})` : ""}
                         </span>
                         <span className="log-time">{dateStr}</span>
@@ -498,13 +493,13 @@ export default function App() {
                         {log.sessionKey && (
                           <div className="detail-row">
                             <span className="detail-label">Session Key</span>
-                            <span className="detail-value" style={{ color: "var(--accent-cyan)" }}>{log.sessionKey}</span>
+                            <span className="detail-value accent">{log.sessionKey}</span>
                           </div>
                         )}
                         {log.profileId && (
                           <div className="detail-row">
                             <span className="detail-label">Profile ID</span>
-                            <span className="detail-value" style={{ color: "var(--accent-purple)" }}>{log.profileId}</span>
+                            <span className="detail-value accent">{log.profileId}</span>
                           </div>
                         )}
                         <div className="detail-row">
@@ -530,7 +525,7 @@ export default function App() {
                           </div>
                         )}
                         {log.error && (
-                          <div className="detail-row" style={{ color: "var(--accent-red)" }}>
+                          <div className="detail-row error-row">
                             <span className="detail-label">Error</span>
                             <span className="detail-value">{log.error}</span>
                           </div>

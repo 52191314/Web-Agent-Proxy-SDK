@@ -50,6 +50,8 @@ export interface ProxyResponse {
   screenshot?: string;
   cookies?: any[];
   format?: string;
+  interventionRequired?: boolean;
+  interventionType?: string;
 }
 
 export interface BrowserClientInfo {

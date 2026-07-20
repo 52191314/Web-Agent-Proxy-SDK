@@ -9,15 +9,15 @@ export interface ChallengeDetection {
 }
 
 const SELECTOR_RULES: Array<{ type: ChallengeType; selector: string }> = [
-  { type: "recaptcha", selector: 'iframe[src*="recaptcha"]' },
-  { type: "recaptcha", selector: ".g-recaptcha" },
-  { type: "recaptcha", selector: "#g-recaptcha" },
   { type: "hcaptcha", selector: 'iframe[src*="hcaptcha"]' },
   { type: "hcaptcha", selector: ".h-captcha" },
   { type: "cloudflare", selector: 'iframe[src*="challenges.cloudflare.com"]' },
   { type: "cloudflare", selector: "#cf-turnstile" },
   { type: "cloudflare", selector: ".cf-turnstile" },
   { type: "cloudflare", selector: "#challenge-stage" },
+  { type: "recaptcha", selector: 'iframe[src*="recaptcha"]' },
+  { type: "recaptcha", selector: ".g-recaptcha" },
+  { type: "recaptcha", selector: "#g-recaptcha" },
 ];
 
 const GENERIC_TITLE_PATTERNS = [

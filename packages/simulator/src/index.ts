@@ -10,6 +10,8 @@ import {
 import { getOrCreateContext, saveProfileState, closeAllProfiles } from "./profiles.js";
 import { extractMarkdown } from "./markdown.js";
 import { validateInteractRequest, runInteract } from "./interact.js";
+import { detectChallenge, waitForChallengeResolution } from "./challenge-detector.js";
+
 
 const BRIDGE_WS_URL = process.env.BRIDGE_WS_URL || "ws://localhost:8080/ws";
 const SIMULATOR_ID =
@@ -197,7 +199,47 @@ function connectToBridge() {
                 headers: respHeaders,
                 cookies: activeCookies,
               };
+
+              const challenge = await detectChallenge(page);
+              if (challenge) {
+                console.log(`[Simulator] [${requestId}] Challenge/CAPTCHA detected: ${challenge.type} (${challenge.reason})`);
+                if (ws && ws.readyState === WebSocket.OPEN) {
+                  ws.send(
+                    JSON.stringify({
+                      type: "STATUS_UPDATE",
+                      requestId,
+                      status: "HUMAN_INTERVENTION_NEEDED",
+                      metadata: {
+                        challengeType: challenge.type,
+                        reason: challenge.reason,
+                        url,
+                        isHeadless: process.env.HEADLESS !== "false",
+                      },
+                    })
+                  );
+                }
+
+                const isHeadless = process.env.HEADLESS !== "false";
+                if (isHeadless) {
+                  console.log(`[Simulator] [${requestId}] Running headless — user cannot manually resolve challenge.`);
+                  resultPayload.interventionRequired = true;
+                  resultPayload.interventionType = challenge.type;
+                } else {
+                  console.log(`[Simulator] [${requestId}] Non-headless mode — waiting for user to solve challenge...`);
+                  const captchaTimeoutMs = readPositiveIntegerEnv("CAPTCHA_WAIT_TIMEOUT", 120000);
+                  const resolved = await waitForChallengeResolution(page, captchaTimeoutMs);
+                  if (resolved) {
+                    console.log(`[Simulator] [${requestId}] Challenge resolved! Resuming request...`);
+                  } else {
+                    console.log(`[Simulator] [${requestId}] Challenge resolution timed out.`);
+                    resultPayload.interventionRequired = true;
+                    resultPayload.interventionType = challenge.type;
+                  }
+                }
+              }
+
               let binaryScreenshot: Buffer | undefined;
+
 
               if (action === "scrape") {
                 console.log(`[Simulator] [${requestId}] Scraping HTML content...`);

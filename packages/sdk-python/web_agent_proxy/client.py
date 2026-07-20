@@ -17,6 +17,8 @@ class ProxyResponse:
         self.content: Optional[str] = data.get("content")
         self.screenshot: Optional[str] = data.get("screenshot")
         self.cookies: Optional[List[Dict[str, Any]]] = data.get("cookies")
+        self.intervention_required: bool = data.get("interventionRequired", False)
+        self.intervention_type: Optional[str] = data.get("interventionType")
         self._raw: Dict[str, Any] = data
 
     @property

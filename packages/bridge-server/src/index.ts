@@ -1044,6 +1044,27 @@ wss.on("connection", (ws: WebSocket) => {
         pendingBinaryResponses.delete(requestId);
       }
 
+      if (data.type === "STATUS_UPDATE") {
+        const { requestId, status, metadata } = data;
+        if (status === "HUMAN_INTERVENTION_NEEDED") {
+          console.log(`[Server] Request [${requestId}] requires human intervention (${metadata?.challengeType || "challenge"}).`);
+          for (const dashWs of dashboards) {
+            if (dashWs.readyState === WebSocket.OPEN) {
+              dashWs.send(
+                JSON.stringify({
+                  type: "REQUEST_LOG",
+                  id: requestId,
+                  clientId: clientUuid,
+                  status: "awaiting_human",
+                  error: `Human intervention required: ${metadata?.challengeType || "CAPTCHA detected"}`,
+                  timestamp: Date.now(),
+                })
+              );
+            }
+          }
+        }
+      }
+
       if (data.type === "ERROR") {
         const { requestId, error } = data;
         const pending = pendingRequests.get(requestId);

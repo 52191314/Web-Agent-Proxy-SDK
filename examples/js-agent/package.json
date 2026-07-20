@@ -11,6 +11,6 @@
     "wap-eval": "node wap-eval.js"
   },
   "dependencies": {
-    "@web-agent-proxy/sdk-js": "^1.0.0"
+    "@web-agent-proxy/sdk-js": "^1.1.0"
   }
 }

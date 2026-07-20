@@ -1,6 +1,6 @@
 {
   "name": "@web-agent-proxy/simulator",
-  "version": "1.0.0",
+  "version": "1.1.0",
   "description": "Playwright browser runner for Web Agent Proxy",
   "main": "dist/index.js",
   "type": "module",

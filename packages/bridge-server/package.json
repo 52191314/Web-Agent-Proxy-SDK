@@ -1,6 +1,6 @@
 {
   "name": "@web-agent-proxy/bridge-server",
-  "version": "1.0.0",
+  "version": "1.1.0",
   "description": "Orchestration bridge server for Web Agent Proxy SDK",
   "main": "dist/index.js",
   "type": "module",

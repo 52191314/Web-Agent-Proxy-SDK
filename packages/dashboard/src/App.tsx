@@ -42,6 +42,8 @@ interface Stats {
 interface RequestLog {
   id: string;
   clientId: string;
+  sessionKey?: string;
+  profileId?: string;
   url: string;
   method: string;
   action: string;
@@ -354,6 +356,7 @@ export default function App() {
                   >
                     <option value="scrape">Scrape HTML</option>
                     <option value="screenshot">Capture Screenshot</option>
+                    <option value="markdown">Extract Markdown</option>
                   </select>
                 </div>
               </div>
@@ -492,6 +495,18 @@ export default function App() {
                           <span className="detail-label">Browser Client ID</span>
                           <span className="detail-value">{log.clientId}</span>
                         </div>
+                        {log.sessionKey && (
+                          <div className="detail-row">
+                            <span className="detail-label">Session Key</span>
+                            <span className="detail-value" style={{ color: "var(--accent-cyan)" }}>{log.sessionKey}</span>
+                          </div>
+                        )}
+                        {log.profileId && (
+                          <div className="detail-row">
+                            <span className="detail-label">Profile ID</span>
+                            <span className="detail-value" style={{ color: "var(--accent-purple)" }}>{log.profileId}</span>
+                          </div>
+                        )}
                         <div className="detail-row">
                           <span className="detail-label">Action</span>
                           <span className="detail-value">{log.action}</span>

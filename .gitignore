@@ -28,6 +28,10 @@ REAL_WORLD_TEST_REPORT.md
 *_GRANT*.md
 *_AUDIT*.md
 
+# Persistent profile storage states (default ./.wap-profiles)
+.wap-profiles/
+**/.wap-profiles/
+
 # Logs
 npm-debug.log*
 yarn-debug.log*

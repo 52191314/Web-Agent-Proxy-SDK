@@ -32,12 +32,32 @@ async function startMockBridge() {
       });
       req.on("end", () => {
         const parsed = JSON.parse(body || "{}");
+        const isMarkdown = parsed.action === "markdown";
+        const isInteract = parsed.action === "interact";
+
+        if (isInteract) {
+          res.writeHead(200, { "Content-Type": "application/json" });
+          res.end(JSON.stringify({
+            status: 200,
+            interactResult: {
+              status: "ok",
+              finalUrl: "https://example.com/dashboard",
+              content: "# Dashboard\n\nInteraction completed.",
+              format: "markdown",
+            },
+          }));
+          return;
+        }
+
         res.writeHead(200, { "Content-Type": "application/json" });
         res.end(
           JSON.stringify({
             status: 200,
-            headers: { "content-type": "text/html" },
-            content: `<html>scraped:${parsed.url}</html>`,
+            headers: { "content-type": isMarkdown ? "text/plain" : "text/html" },
+            content: isMarkdown
+              ? `# Mock Page\n\nScraped markdown from: ${parsed.url}`
+              : `<html>scraped:${parsed.url}</html>`,
+            format: isMarkdown ? "markdown" : undefined,
             screenshot:
               parsed.action === "screenshot"
                 ? "data:image/png;base64,aGVsbG8="
@@ -82,13 +102,19 @@ async function withMcpClient(bridgeUrl, fn) {
   }
 }
 
-test("MCP tools/list exposes the three WAP tools", async () => {
+test("MCP tools/list exposes the five WAP tools", async () => {
   const bridge = await startMockBridge();
   try {
     await withMcpClient(bridge.baseUrl, async (client) => {
       const listed = await client.listTools();
       const names = listed.tools.map((tool) => tool.name).sort();
-      assert.deepEqual(names, ["wap_list_browsers", "wap_scrape", "wap_screenshot"]);
+      assert.deepEqual(names, [
+        "wap_interact",
+        "wap_list_browsers",
+        "wap_markdown",
+        "wap_scrape",
+        "wap_screenshot",
+      ]);
 
       const scrape = listed.tools.find((tool) => tool.name === "wap_scrape");
       assert.ok(scrape?.inputSchema);
@@ -130,6 +156,52 @@ test("MCP tools/call wap_list_browsers returns runner list", async () => {
       assert.equal(result.content[0].type, "text");
       const browsers = JSON.parse(result.content[0].text);
       assert.equal(browsers[0].id, "br-mock");
+    });
+  } finally {
+    await bridge.close();
+  }
+});
+
+test("MCP tools/call wap_markdown returns markdown content", async () => {
+  const bridge = await startMockBridge();
+  try {
+    await withMcpClient(bridge.baseUrl, async (client) => {
+      const result = await client.callTool({
+        name: "wap_markdown",
+        arguments: { url: "https://example.com/md-test" },
+      });
+
+      assert.equal(result.isError ?? false, false);
+      assert.equal(result.content[0].type, "text");
+      assert.match(result.content[0].text, /# Mock Page/);
+      assert.match(result.content[0].text, /Scraped markdown/);
+    });
+  } finally {
+    await bridge.close();
+  }
+});
+
+test("MCP tools/call wap_interact returns interaction result", async () => {
+  const bridge = await startMockBridge();
+  try {
+    await withMcpClient(bridge.baseUrl, async (client) => {
+      const result = await client.callTool({
+        name: "wap_interact",
+        arguments: {
+          steps: [
+            { type: "goto", url: "https://example.com/login" },
+            { type: "fill", selector: "#email", value: "user@test.com" },
+            { type: "click", selector: "button[type=submit]" },
+          ],
+          profileId: "test-session",
+          result: { type: "markdown" },
+        },
+      });
+
+      assert.equal(result.isError ?? false, false);
+      assert.equal(result.content[0].type, "text");
+      assert.match(result.content[0].text, /Status: ok/);
+      assert.match(result.content[0].text, /Dashboard/);
     });
   } finally {
     await bridge.close();

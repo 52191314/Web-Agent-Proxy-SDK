@@ -70,6 +70,70 @@ export function createMcpServer(client: WebAgentProxyClient = defaultClient): Mc
   );
 
   server.registerTool(
+    "wap_markdown",
+    {
+      title: "WAP Markdown",
+      description:
+        "Extract web page content as LLM-ready markdown through consent-based browser runners connected to Web Agent Proxy.",
+      inputSchema: {
+        url: z.string().url().describe("Target URL to extract as markdown"),
+        encryptionKey: z
+          .string()
+          .optional()
+          .describe("Optional AES-256-GCM encryption key for E2EE (overrides WAP_ENCRYPTION_KEY)"),
+      },
+    },
+    async ({ url, encryptionKey }) => {
+      const activeClient = encryptionKey
+        ? new WebAgentProxyClient({ bridgeUrl, apiKey, encryptionKey })
+        : client;
+      const content = await activeClient.scrapeMarkdown(url);
+      return {
+        content: [{ type: "text" as const, text: content }],
+      };
+    }
+  );
+
+  server.registerTool(
+    "wap_interact",
+    {
+      title: "WAP Interact",
+      description:
+        "Execute a multi-step browser interaction (goto, click, fill, press, wait) through Web Agent Proxy. " +
+        "Returns the final page state or extracted content. Strongly recommended with a profileId for session continuity.",
+      inputSchema: {
+        steps: z.array(z.object({
+          type: z.enum(["goto", "click", "fill", "press", "wait", "waitForURL"]),
+          url: z.string().optional().describe("URL for goto step"),
+          selector: z.string().optional().describe("CSS selector for click/fill/press/wait steps"),
+          value: z.string().optional().describe("Value for fill step"),
+          key: z.string().optional().describe("Key for press step"),
+          ms: z.number().optional().describe("Milliseconds for wait step"),
+          urlGlob: z.string().optional().describe("URL glob pattern for waitForURL step"),
+        })).min(1).max(20).describe("Array of interaction steps"),
+        profileId: z.string().optional().describe("Persistent profile ID for session continuity"),
+        persistProfile: z.boolean().optional().describe("Save storage state after request"),
+        result: z.object({
+          type: z.enum(["scrape", "screenshot", "markdown", "none"]),
+        }).optional().describe("Optional content extraction after all steps"),
+      },
+    },
+    async ({ steps, profileId, persistProfile, result }) => {
+      const interactResult = await client.interact({ steps, profileId, persistProfile, result });
+      const text = [
+        `Status: ${interactResult.status}`,
+        `Final URL: ${interactResult.finalUrl}`,
+        interactResult.error ? `Error: ${interactResult.error}` : null,
+        interactResult.content ? `\n--- Content ---\n${interactResult.content}` : null,
+      ].filter(Boolean).join("\n");
+
+      return {
+        content: [{ type: "text" as const, text }],
+      };
+    }
+  );
+
+  server.registerTool(
     "wap_list_browsers",
     {
       title: "WAP List Browsers",

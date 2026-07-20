@@ -1,10 +1,44 @@
 import { deriveKey, encryptPayload, decryptPayload } from "./crypto-helper.js";
 
+export interface InteractStep {
+  type: "goto" | "click" | "fill" | "press" | "wait" | "waitForURL";
+  url?: string;
+  selector?: string;
+  value?: string;
+  key?: string;
+  ms?: number;
+  urlGlob?: string;
+}
+
+export interface InteractResult {
+  status: "ok" | "step_failed";
+  finalUrl: string;
+  failedStep?: number;
+  error?: string;
+  content?: string;
+  format?: string;
+}
+
+export interface InteractOptions {
+  profileId?: string;
+  persistProfile?: boolean;
+  steps: InteractStep[];
+  result?: { type: "scrape" | "screenshot" | "markdown" | "none" };
+  sessionKey?: string;
+  failoverRetries?: number;
+  idempotent?: boolean;
+}
+
 export interface ProxyRequestOptions {
-  action?: "scrape" | "screenshot";
+  action?: "scrape" | "screenshot" | "markdown" | "interact";
   method?: string;
   headers?: Record<string, string>;
   cookies?: any[];
+  sessionKey?: string;
+  profileId?: string;
+  persistProfile?: boolean;
+  steps?: InteractStep[];
+  result?: { type: "scrape" | "screenshot" | "markdown" | "none" };
   failoverRetries?: number;
   idempotent?: boolean;
 }
@@ -15,6 +49,7 @@ export interface ProxyResponse {
   content?: string;
   screenshot?: string;
   cookies?: any[];
+  format?: string;
 }
 
 export interface BrowserClientInfo {
@@ -98,6 +133,15 @@ export class WebAgentProxyClient {
     const method = options.method || "GET";
     const headers = options.headers || {};
     const cookies = options.cookies || [];
+    if (options.sessionKey !== undefined) {
+      requestBody.sessionKey = options.sessionKey;
+    }
+    if (options.profileId !== undefined) {
+      requestBody.profileId = options.profileId;
+    }
+    if (options.persistProfile !== undefined) {
+      requestBody.persistProfile = options.persistProfile;
+    }
     if (options.failoverRetries !== undefined) {
       requestBody.failoverRetries = options.failoverRetries;
     }
@@ -107,7 +151,7 @@ export class WebAgentProxyClient {
 
     if (this.encryptionKey) {
       const key = deriveKey(this.encryptionKey);
-      const plaintextPayload = JSON.stringify({ url, action, method, headers, cookies });
+      const plaintextPayload = JSON.stringify({ url, action, method, headers, cookies, profileId: options.profileId, persistProfile: options.persistProfile });
       const encrypted = encryptPayload(plaintextPayload, key);
 
       requestBody.url = "[Encrypted]";
@@ -121,6 +165,8 @@ export class WebAgentProxyClient {
       requestBody.method = method;
       requestBody.headers = headers;
       requestBody.cookies = cookies;
+      requestBody.profileId = options.profileId;
+      requestBody.persistProfile = options.persistProfile;
     }
 
     const response = await fetch(`${this.bridgeUrl}/api/request`, {
@@ -170,5 +216,37 @@ export class WebAgentProxyClient {
   ): Promise<string> {
     const res = await this.request(url, { ...options, action: "screenshot" });
     return res.screenshot || "";
+  }
+
+  /**
+   * Helper method to extract page content as markdown.
+   */
+  async scrapeMarkdown(
+    url: string,
+    options: Omit<ProxyRequestOptions, "action"> = {}
+  ): Promise<string> {
+    const res = await this.request(url, { ...options, action: "markdown" });
+    return res.content || "";
+  }
+
+  /**
+   * Executes a multi-step browser interaction (goto, click, fill, press, wait).
+   *
+   * Unlike scrape/screenshot which return immediately, interact runs a sequence
+   * of steps on the page and optionally extracts content at the end.
+   *
+   * Strongly recommended to use with `profileId` so cookies and session state
+   * persist across steps internally (and across calls if `persistProfile` is true).
+   */
+  async interact(options: InteractOptions): Promise<InteractResult> {
+    const res = await this.request("", {
+      ...options,
+      action: "interact",
+    });
+    return (res as any).interactResult || {
+      status: "ok",
+      finalUrl: "",
+      ...(res.content ? { content: res.content, format: res.format } : {}),
+    };
   }
 }

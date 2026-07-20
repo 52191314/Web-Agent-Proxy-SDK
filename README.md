@@ -48,7 +48,58 @@ web-agent-proxy-sdk/
 `-- package.json           # npm workspaces root
 ```
 
-## Getting Started
+## Quick Start (Docker)
+
+The fastest way to try WAP is with Docker Compose — it starts the bridge server and a Playwright browser runner with a single command.
+
+### Prerequisites
+
+- Docker & Docker Compose v2
+
+### Run
+
+```bash
+git clone https://github.com/52191314/Web-Agent-Proxy-SDK.git
+cd Web-Agent-Proxy-SDK
+
+# Copy environment configuration (optional — defaults work out of the box)
+cp .env.example .env
+
+# Start bridge + simulator
+docker compose up --build -d
+
+# Check that both services are healthy
+docker compose logs -f
+```
+
+Once the simulator registers with the bridge (visible in the logs), make a request:
+
+```bash
+# Scrape a page through the browser runner
+curl http://localhost:8080/api/request \
+  -H "Content-Type: application/json" \
+  -d '{"url":"https://example.com","action":"scrape"}'
+```
+
+Or use the SDK:
+
+```bash
+npm run demo:scrape
+```
+
+The **dashboard** is available at `http://localhost:8080`.
+
+To stop:
+
+```bash
+docker compose down
+```
+
+See `.env.example` for all configuration options.
+
+---
+
+## Manual Setup (for development)
 
 ### Prerequisites
 
@@ -191,6 +242,94 @@ WAP_BRIDGE_URL=http://localhost:8080 npx @web-agent-proxy/mcp-server
 # or from the monorepo:
 npm start --workspace=@web-agent-proxy/mcp-server
 ```
+
+## Authenticated Sessions (Persistent Profiles + Sticky Routing)
+
+WAP supports keeping a browser session alive across multiple agent requests through two complementary features: **persistent profiles** (on the runner) and **sticky routing** (on the bridge).
+
+### Persistent Browser Profiles
+
+A `profileId` tells the browser runner to create (or reuse) a *persistent browser context* for that profile. Cookies, localStorage, and session state survive across requests, so you can log into a site once and have subsequent requests use the same session.
+
+Set `persistProfile: true` to save the storage state (cookies, localStorage, sessionStorage) to disk after each request, so the session also survives a runner restart.
+
+```javascript
+const proxy = new WebAgentProxyClient({
+  bridgeUrl: "http://localhost:8080",
+});
+
+// First request: log in and persist the session
+const loginResult = await proxy.request("https://app.example.internal/login", {
+  action: "interact",            // or "scrape" with form submission
+  profileId: "my-app-session",
+  persistProfile: true,
+});
+
+// Second request: uses the same profile — cookies are still there
+const dashboard = await proxy.request("https://app.example.internal/dashboard", {
+  action: "markdown",
+  profileId: "my-app-session",   // same profile → same session
+});
+```
+
+```python
+# Python equivalent
+from web_agent_proxy import WebAgentProxyClient
+
+proxy = WebAgentProxyClient(bridge_url="http://localhost:8080")
+
+dashboard = proxy.request(
+    url="https://app.example.internal/dashboard",
+    action="markdown",
+    profile_id="my-app-session",
+    persist_profile=True,
+)
+```
+
+Profile storage lives on the runner's filesystem under the `WAP_PROFILES_DIR` directory (default `./.wap-profiles`). Each profile is stored as a JSON file containing the storage state. These files are gitignored and should be backed up if session continuity matters.
+
+### Sticky Session Routing
+
+A `sessionKey` tells the bridge to prefer routing consecutive requests to the **same browser runner**, so the in-memory profile context is reused directly (no disk load needed between requests). Combined with `profileId`, this gives you both fast routing and session continuity.
+
+```javascript
+const proxy = new WebAgentProxyClient({
+  bridgeUrl: "http://localhost:8080",
+});
+
+// All requests with the same sessionKey will be routed to the same runner
+const page1 = await proxy.request("https://example.com/page1", {
+  sessionKey: "my-session",
+  profileId: "my-profile",
+  persistProfile: true,
+});
+
+const page2 = await proxy.request("https://example.com/page2", {
+  sessionKey: "my-session",  // same session key → same runner
+  profileId: "my-profile",   // same profile → same cookies
+});
+```
+
+You can also set a default `sessionKey` on the client constructor:
+
+```javascript
+const proxy = new WebAgentProxyClient({
+  bridgeUrl: "http://localhost:8080",
+  encryptionKey: "secret",      // optional
+  defaultSessionKey: "my-agent-session",  // all requests use this
+});
+```
+
+> **Note:** Session stickiness is an in-memory mapping on the bridge with a configurable TTL (`WAP_SESSION_STICKY_TTL_MS`, default 30 minutes). If the mapped runner disconnects, the mapping is cleaned up and the next request will bind to an available runner.
+
+### When to use each
+
+| Scenario | Use |
+| --- | --- |
+| One-off scrape | No profile or session key needed |
+| Reuse the same browser runner for a few requests | `sessionKey` |
+| Keep cookies and login across requests | `profileId` |
+| Both (fast routing + session survival) | `sessionKey` + `profileId` + `persistProfile` |
 
 ## End-to-End Encryption
 

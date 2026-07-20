@@ -1,5 +1,21 @@
 import { z } from "zod";
 
+// Max interact steps enforced at bridge level
+const MAX_INTERACT_STEPS = 20;
+
+const interactStepSchema = z.discriminatedUnion("type", [
+  z.object({ type: z.literal("goto"), url: z.string().min(1) }),
+  z.object({ type: z.literal("click"), selector: z.string().min(1) }),
+  z.object({ type: z.literal("fill"), selector: z.string().min(1), value: z.string() }),
+  z.object({ type: z.literal("press"), selector: z.string().optional(), key: z.string().min(1) }),
+  z.object({ type: z.literal("wait"), ms: z.number().int().min(0).max(15000).optional(), selector: z.string().optional() }),
+  z.object({ type: z.literal("waitForURL"), urlGlob: z.string().min(1) }),
+]);
+
+const interactResultSchema = z.object({
+  type: z.enum(["scrape", "screenshot", "markdown", "none"]),
+});
+
 const cookieSchema = z
   .object({
     name: z.string().min(1),
@@ -16,11 +32,16 @@ const cookieSchema = z
 export const proxyRequestSchema = z
   .object({
     clientId: z.string().min(1).optional(),
-    url: z.string().min(1, "url is required"),
+    sessionKey: z.string().min(1).max(256).optional(),
+    profileId: z.string().min(1).max(256).optional(),
+    persistProfile: z.boolean().optional(),
+    url: z.string().optional(),
     method: z.string().min(1).optional(),
     headers: z.record(z.string(), z.string()).optional(),
     cookies: z.array(cookieSchema).optional(),
-    action: z.enum(["scrape", "screenshot"]).optional(),
+    action: z.enum(["scrape", "screenshot", "markdown", "interact"]).optional(),
+    steps: z.array(interactStepSchema).min(1).max(MAX_INTERACT_STEPS).optional(),
+    result: interactResultSchema.optional(),
     encrypted: z.boolean().optional(),
     iv: z.string().optional(),
     tag: z.string().optional(),
@@ -46,7 +67,20 @@ export const proxyRequestSchema = z
       return;
     }
 
-    // Plain requests must look like absolute http(s) URLs.
+    // Interact requests don't require url (they use steps[...].goto)
+    if (body.action === "interact") {
+      if (!body.steps || body.steps.length === 0) {
+        ctx.addIssue({ code: z.ZodIssueCode.custom, message: "steps are required for interact action", path: ["steps"] });
+      }
+      return;
+    }
+
+    // Non-encrypted non-interact requests require a valid URL
+    if (!body.url) {
+      ctx.addIssue({ code: z.ZodIssueCode.custom, message: "url is required", path: ["url"] });
+      return;
+    }
+
     try {
       const parsed = new URL(body.url);
       if (parsed.protocol !== "http:" && parsed.protocol !== "https:") {

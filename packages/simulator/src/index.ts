@@ -7,6 +7,9 @@ import {
   getContextOptions,
   readPositiveIntegerEnv,
 } from "./helpers.js";
+import { getOrCreateContext, saveProfileState, closeAllProfiles } from "./profiles.js";
+import { extractMarkdown } from "./markdown.js";
+import { validateInteractRequest, runInteract } from "./interact.js";
 
 const BRIDGE_WS_URL = process.env.BRIDGE_WS_URL || "ws://localhost:8080/ws";
 const SIMULATOR_ID =
@@ -83,7 +86,8 @@ function connectToBridge() {
           userAgent: process.env.USER_AGENT,
         },
         capabilities: {
-          actions: ["scrape", "screenshot"],
+          actions: ["scrape", "screenshot", "markdown", "interact"],
+          profiles: true,
           binaryScreenshots: ENABLE_BINARY_SCREENSHOTS,
           encryptedPayloads: Boolean(ENCRYPTION_KEY),
           mobileViewport: RUNNER_PLATFORM === "mobile" || process.env.MOBILE_VIEWPORT === "true",
@@ -128,18 +132,38 @@ function connectToBridge() {
             throw new Error("Invalid request: No payload or decrypted data available.");
           }
 
-          const { url, method = "GET", headers = {}, cookies = [], action = "scrape" } = finalPayload;
-          console.log(`[Simulator] Routing request [${requestId}] -> ${encrypted ? "[Encrypted]" : url} (${action})`);
+          const {
+            url,
+            method = "GET",
+            headers = {},
+            cookies = [],
+            action = "scrape",
+            profileId,
+            persistProfile = false,
+            steps,
+            result,
+          } = finalPayload;
+          console.log(`[Simulator] Routing request [${requestId}] -> ${encrypted ? "[Encrypted]" : url} (${action})${profileId ? ` profile=[${profileId}]` : ""}${action === "interact" && steps ? ` (${steps.length} steps)` : ""}`);
 
           // Playwright operations with a global 35s timeout
           const runScrape = async () => {
             console.log(`[Simulator] [${requestId}] Accessing Playwright browser instance...`);
             const browser = await getBrowser();
-            
-            console.log(`[Simulator] [${requestId}] Creating isolated context...`);
-            const context = await browser.newContext(
-              getContextOptions({ ...process.env, RUNNER_PLATFORM })
-            );
+
+            let context;
+            let isPersistent = false;
+
+            if (profileId) {
+              // Use or create a persistent profile context (stays open across requests)
+              context = await getOrCreateContext(browser, profileId);
+              isPersistent = true;
+            } else {
+              // Ephemeral context for one-off requests (existing behavior)
+              console.log(`[Simulator] [${requestId}] Creating isolated ephemeral context...`);
+              context = await browser.newContext(
+                getContextOptions({ ...process.env, RUNNER_PLATFORM })
+              );
+            }
 
             try {
               if (cookies && cookies.length > 0) {
@@ -191,12 +215,59 @@ function connectToBridge() {
                 } else {
                   resultPayload.screenshot = `data:image/png;base64,${screenshotBuffer.toString("base64")}`;
                 }
+              } else if (action === "markdown") {
+                console.log(`[Simulator] [${requestId}] Extracting markdown content...`);
+                const md = await extractMarkdown(page);
+                resultPayload.content = md.content;
+                resultPayload.format = md.format;
+              } else if (action === "interact") {
+                console.log(`[Simulator] [${requestId}] Running interact steps...`);
+
+                // Validate interact request before executing
+                const validationErrors = validateInteractRequest({ steps: finalPayload.steps, result: finalPayload.result });
+                if (validationErrors.length > 0) {
+                  throw new Error(`Interact validation failed: ${validationErrors.join("; ")}`);
+                }
+
+                const aborted = new AbortController();
+                const interactTimeout = setTimeout(() => aborted.abort(), 35000);
+
+                try {
+                  const interactResult = await runInteract(page, {
+                    steps: finalPayload.steps || [],
+                    result: finalPayload.result || { type: "none" },
+                  }, aborted.signal);
+
+                  resultPayload.interactResult = interactResult;
+                  resultPayload.status = interactResult.status === "ok" ? 200 : 400;
+                  if (interactResult.content) {
+                    resultPayload.content = interactResult.content;
+                    if (interactResult.format) {
+                      resultPayload.format = interactResult.format;
+                    }
+                  }
+                  if (interactResult.error) {
+                    resultPayload.error = interactResult.error;
+                  }
+                  resultPayload.finalUrl = interactResult.finalUrl;
+                } finally {
+                  clearTimeout(interactTimeout);
+                }
+              }
+
+              // Save storage state to disk if requested and profile is active
+              if (isPersistent && persistProfile) {
+                await saveProfileState(profileId!);
               }
 
               return { resultPayload, binaryScreenshot };
             } finally {
-              console.log(`[Simulator] [${requestId}] Closing context...`);
-              await context.close();
+              if (!isPersistent) {
+                console.log(`[Simulator] [${requestId}] Closing ephemeral context...`);
+                await context.close();
+              }
+              // Persistent contexts are NOT closed — they stay cached in memory
+              // so cookies/session survive across requests for the same profileId.
             }
           };
 
@@ -292,6 +363,8 @@ async function shutdown(signal: string) {
   }
 
   if (browserInstance) {
+    // Close all cached profile contexts first
+    await closeAllProfiles();
     await browserInstance.close();
     browserInstance = null;
   }

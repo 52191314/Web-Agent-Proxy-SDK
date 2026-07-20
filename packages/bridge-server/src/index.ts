@@ -15,6 +15,11 @@ import {
   type QueuedRequest,
 } from "./routing.js";
 import { validateProxyRequestBody } from "./validation.js";
+import {
+  resolveSession,
+  bindSession,
+  unbindBrowserSessions,
+} from "./session-sticky.js";
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -157,7 +162,7 @@ interface PendingRequest {
   resolve: (value: any) => void;
   reject: (reason: any) => void;
   clientId: string;
-  url: string;
+  url?: string;
   timestamp: number;
   attempt: number;
 }
@@ -417,25 +422,43 @@ async function assignBrowserForRequest(
   targetClientId: string,
   requestId: string,
   excludedBrowserIds: Set<string>,
-  allowWaitingForNewRunner: boolean
+  allowWaitingForNewRunner: boolean,
+  sessionKey?: string
 ): Promise<BrowserClient> {
   let assignedBrowser: BrowserClient | null = null;
 
-  if (targetClientId === "auto") {
-    assignedBrowser = selectIdleBrowserClient(excludedBrowserIds);
-  } else {
-    const specificBrowser = browsers.get(targetClientId);
-    if (
-      specificBrowser &&
-      !excludedBrowserIds.has(specificBrowser.id) &&
-      isBrowserAssignable(specificBrowser)
-    ) {
-      assignedBrowser = specificBrowser;
+  // Session sticky: if sessionKey is mapped to a healthy browser, prefer it
+  if (sessionKey) {
+    const mappedBrowserId = resolveSession(sessionKey);
+    if (mappedBrowserId) {
+      const mappedBrowser = browsers.get(mappedBrowserId);
+      if (mappedBrowser && isBrowserAssignable(mappedBrowser)) {
+        assignedBrowser = mappedBrowser;
+      }
+    }
+  }
+
+  if (!assignedBrowser) {
+    if (targetClientId === "auto") {
+      assignedBrowser = selectIdleBrowserClient(excludedBrowserIds);
+    } else {
+      const specificBrowser = browsers.get(targetClientId);
+      if (
+        specificBrowser &&
+        !excludedBrowserIds.has(specificBrowser.id) &&
+        isBrowserAssignable(specificBrowser)
+      ) {
+        assignedBrowser = specificBrowser;
+      }
     }
   }
 
   if (assignedBrowser) {
     assignedBrowser.status = "busy";
+    // If sessionKey was provided but not yet mapped (or expired), bind it now
+    if (sessionKey) {
+      bindSession(sessionKey, assignedBrowser.id);
+    }
     return assignedBrowser;
   }
 
@@ -462,6 +485,10 @@ async function assignBrowserForRequest(
       isBrowserEligible: isBrowserAssignable,
       onAssigned: (browser) => {
         clearTimeout(timeoutTimer);
+        // Bind session when request comes out of queue
+        if (sessionKey) {
+          bindSession(sessionKey, browser.id);
+        }
         resolve(browser);
       },
       rejectQueue: (err) => {
@@ -539,11 +566,16 @@ async function executeBrowserAttempt(options: {
   requestId: string;
   attempt: number;
   targetClientId: string;
-  url: string;
+  sessionKey?: string;
+  profileId?: string;
+  persistProfile?: boolean;
+  url?: string;
   method: string;
   headers: Record<string, string>;
   cookies: unknown[];
   action: string;
+  steps?: unknown[];
+  result?: { type: string };
   encrypted: boolean;
   iv?: string;
   tag?: string;
@@ -560,7 +592,8 @@ async function executeBrowserAttempt(options: {
       options.targetClientId,
       attemptId,
       options.excludedBrowserIds,
-      options.allowWaitingForNewRunner
+      options.allowWaitingForNewRunner,
+      options.sessionKey
     );
 
     markBrowserSeen(assignedBrowser);
@@ -574,14 +607,19 @@ async function executeBrowserAttempt(options: {
       options.action
     );
 
+    const stepCount = options.action === "interact" && Array.isArray(options.steps) ? options.steps.length : undefined;
+
     broadcastToDashboards({
       type: "REQUEST_LOG",
       payload: {
         id: attemptId,
         clientId: assignedBrowser.id,
+        sessionKey: options.sessionKey,
+        profileId: options.profileId,
         url: options.url,
         method: options.encrypted ? "DECRYPT" : options.method,
         action: options.encrypted ? "decrypt" : options.action,
+        stepCount,
         status: "pending",
         timestamp: Date.now(),
         encrypted: options.encrypted,
@@ -617,6 +655,10 @@ async function executeBrowserAttempt(options: {
             headers: options.headers,
             cookies: options.cookies,
             action: options.action,
+            profileId: options.profileId,
+            persistProfile: options.persistProfile,
+            steps: (options as any).steps,
+            result: (options as any).result,
           },
         })
       );
@@ -638,6 +680,8 @@ async function executeBrowserAttempt(options: {
       payload: {
         id: attemptId,
         clientId: assignedBrowser.id,
+        sessionKey: options.sessionKey,
+        profileId: options.profileId,
         url: options.url,
         method: options.encrypted ? "DECRYPT" : options.method,
         action: options.encrypted ? "decrypt" : options.action,
@@ -663,6 +707,8 @@ async function executeBrowserAttempt(options: {
         payload: {
           id: attemptId,
           clientId: assignedBrowser.id,
+          sessionKey: options.sessionKey,
+          profileId: options.profileId,
           url: options.url,
           method: options.encrypted ? "DECRYPT" : options.method,
           action: options.encrypted ? "decrypt" : options.action,
@@ -729,11 +775,16 @@ app.post("/api/request", apiKeyMiddleware, requestRateLimiter, async (req, res) 
 
   const {
     clientId,
+    sessionKey,
+    profileId,
+    persistProfile,
     url,
     method = "GET",
     headers = {},
     cookies = [],
     action = "scrape",
+    steps,
+    result: interactResult,
     encrypted = false,
     iv,
     tag,
@@ -759,11 +810,16 @@ app.post("/api/request", apiKeyMiddleware, requestRateLimiter, async (req, res) 
         requestId,
         attempt,
         targetClientId,
+        sessionKey,
+        profileId,
+        persistProfile,
         url,
         method: methodName,
         headers,
         cookies,
         action,
+        steps,
+        result: interactResult,
         encrypted,
         iv,
         tag,
@@ -1007,6 +1063,9 @@ wss.on("connection", (ws: WebSocket) => {
 
   ws.on("close", () => {
     if (clientRole === "BROWSER" && clientUuid) {
+      // Clear session sticky mappings that point to this browser
+      unbindBrowserSessions(clientUuid);
+
       browsers.delete(clientUuid);
       // Fail any pending requests for this client
       for (const [reqId, pending] of pendingRequests.entries()) {

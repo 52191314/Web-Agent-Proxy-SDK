@@ -11,7 +11,11 @@
     "dev:server": "npm run dev --workspace=@web-agent-proxy/bridge-server",
     "dev:simulator": "npm run dev --workspace=@web-agent-proxy/simulator",
     "build": "npm run build --workspaces --if-present",
-    "test": "npm test --workspaces --if-present"
+    "test": "npm test --workspaces --if-present",
+    "demo:up": "docker compose up --build -d",
+    "demo:down": "docker compose down",
+    "demo:logs": "docker compose logs -f",
+    "demo:scrape": "node examples/js-agent/index.js"
   },
   "devDependencies": {
     "typescript": "^5.3.3",

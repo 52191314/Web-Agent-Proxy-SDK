@@ -84,6 +84,7 @@ function connectMockBrowser(port, { clientId = "mock-browser", failOnce = false 
   const ws = new WebSocket(`ws://127.0.0.1:${port}/ws`);
   let remainingFailures = failOnce ? 1 : 0;
   let requestCount = 0;
+  const receivedPayloads = [];
 
   const ready = new Promise((resolve, reject) => {
     ws.once("open", () => {
@@ -107,6 +108,8 @@ function connectMockBrowser(port, { clientId = "mock-browser", failOnce = false 
 
       if (message.type === "REQUEST") {
         requestCount += 1;
+        receivedPayloads.push(message.payload || {});
+
         if (remainingFailures > 0) {
           remainingFailures -= 1;
           ws.send(
@@ -144,10 +147,22 @@ function connectMockBrowser(port, { clientId = "mock-browser", failOnce = false 
     get requestCount() {
       return requestCount;
     },
+    get receivedPayloads() {
+      return receivedPayloads;
+    },
     close() {
       ws.close();
     },
   };
+}
+
+/**
+ * Connects a mock browser that collects all incoming request payloads
+ * and tracks which browser ID it is registered as.
+ */
+function connectTrackingBrowser(port, { clientId = "track-browser" } = {}) {
+  const browser = connectMockBrowser(port, { clientId });
+  return browser;
 }
 
 test("integration: HTTP request is routed to a mock browser runner", async () => {
@@ -210,6 +225,87 @@ test("integration: enforces API key auth on HTTP endpoints", async () => {
     });
     assert.equal(authorized.status, 200);
   } finally {
+    await bridge.stop();
+  }
+});
+
+test("integration: profileId is forwarded to the browser runner", async () => {
+  const bridge = await startBridge();
+  const browser = connectTrackingBrowser(bridge.port, { clientId: "profile-test" });
+
+  try {
+    await browser.ready;
+    await delay(50);
+
+    const response = await fetch(`${bridge.baseUrl}/api/request`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        url: "https://example.com/login",
+        action: "scrape",
+        profileId: "qa-session-1",
+        persistProfile: true,
+      }),
+    });
+
+    assert.equal(response.status, 200);
+    assert.equal(browser.requestCount, 1);
+
+    const payload = browser.receivedPayloads[0];
+    assert.equal(payload.profileId, "qa-session-1");
+    assert.equal(payload.persistProfile, true);
+    assert.equal(payload.url, "https://example.com/login");
+  } finally {
+    browser.close();
+    await bridge.stop();
+  }
+});
+
+test("integration: sessionKey routes consecutive requests to the same runner", async () => {
+  const bridge = await startBridge();
+  const browserA = connectTrackingBrowser(bridge.port, { clientId: "sticky-a" });
+  const browserB = connectTrackingBrowser(bridge.port, { clientId: "sticky-b" });
+
+  try {
+    await browserA.ready;
+    await browserB.ready;
+    await delay(100);
+
+    // First request with sessionKey
+    const res1 = await fetch(`${bridge.baseUrl}/api/request`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        url: "https://example.com/first",
+        action: "scrape",
+        sessionKey: "my-agent-session",
+      }),
+    });
+    assert.equal(res1.status, 200);
+
+    // Second request with same sessionKey
+    const res2 = await fetch(`${bridge.baseUrl}/api/request`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        url: "https://example.com/second",
+        action: "scrape",
+        sessionKey: "my-agent-session",
+      }),
+    });
+    assert.equal(res2.status, 200);
+
+    // Both requests should have hit the same browser
+    const totalRequests = browserA.requestCount + browserB.requestCount;
+    assert.equal(totalRequests, 2, "Both browsers combined must have handled both requests");
+
+    // If each browser got 1 request, the session didn't stick.
+    // If one browser got 2, the session stickiness worked.
+    const sameRunner = browserA.requestCount === 2 || browserB.requestCount === 2;
+    assert.ok(sameRunner, `sessionKey should route both requests to the same runner (got A=${browserA.requestCount} B=${browserB.requestCount})`);
+  } finally {
+    browserA.close();
+    browserB.close();
     await bridge.stop();
   }
 });

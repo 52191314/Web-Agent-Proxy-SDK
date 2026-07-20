@@ -1,0 +1,15 @@
+{
+  "name": "js-agent-example",
+  "version": "1.0.0",
+  "description": "Example JS Web Agent using Web Agent Proxy SDK",
+  "type": "module",
+  "scripts": {
+    "start": "node index.js",
+    "start:encrypted": "node index-encrypted.js",
+    "start:rotation": "node index-rotation.js",
+    "compatibility-eval": "node compatibility-eval.js"
+  },
+  "dependencies": {
+    "@web-agent-proxy/sdk-js": "^1.0.0"
+  }
+}

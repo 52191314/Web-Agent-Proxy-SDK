@@ -13,7 +13,7 @@
   "type": "module",
   "scripts": {
     "build": "tsc",
-    "test": "npm run build && node --test \"test/*.test.mjs\"",
+    "test": "npm run build && node --test test/**/*.test.mjs",
     "prepublishOnly": "npm run build"
   },
   "peerDependencies": {

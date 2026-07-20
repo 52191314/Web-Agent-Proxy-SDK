@@ -70,18 +70,20 @@ timeline
     v0.2 - Runner Integrations : Additional browser clients : Mobile runner exploration
     v0.3 - Security and Pooling : End-to-end payload encryption : Multi-device rotation pool : Request queueing
     v1.0 - Open Source Readiness : CI : Tests : Publishing : Contributor workflow
+    v1.1 - Efficient Media Transport : Binary screenshot frames : Runner context profiles
+    v1.2 - Operational Resilience : Runner health circuits : Failover retries : Health dashboard
 ```
 
 Future milestones:
 
 1. Additional browser-runner integrations
-   - Explore mobile and desktop runners that can register with the bridge using the same WebSocket protocol.
+   - Explore packaged desktop, mobile, and extension runners that register with the same health-aware WebSocket protocol.
 
 2. Security and payload privacy
    - Continue improving E2EE coverage, key handling, and operational guidance.
 
 3. Distributed runner pools
-   - Allow teams to coordinate multiple approved browser runners with clear status, queueing, and auditability.
+   - Continue improving coordination for multiple approved browser runners with clear status, queueing, failover, and auditability.
 
 4. Ecosystem adapters
    - Add integrations for common agent frameworks and tool calling runtimes.

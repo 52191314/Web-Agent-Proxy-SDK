@@ -2,8 +2,10 @@ name: CI
 
 on:
   push:
-    branches: ["main", "master"]
+    branches: [ main ]
   pull_request:
+    branches: [ main ]
+  workflow_dispatch:
 
 jobs:
   build-and-test:
@@ -16,7 +18,8 @@ jobs:
       - name: Setup Node
         uses: actions/setup-node@v4
         with:
-          node-version: 20
+          # Node 20 actions runtime is deprecated on GHA; use current LTS.
+          node-version: 22
           cache: npm
 
       - name: Install dependencies

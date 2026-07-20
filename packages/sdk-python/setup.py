@@ -15,7 +15,13 @@ setup(
     install_requires=[
         "requests>=2.25.0",
         "cryptography>=3.4.0",
+        "pydantic>=2.0.0",
     ],
+    extras_require={
+        "langchain": ["langchain-core>=0.1.0"],
+        "llamaindex": ["llama-index-core>=0.10.0"],
+        "dev": ["langchain-core>=0.1.0"],
+    },
     classifiers=[
         "Programming Language :: Python :: 3",
         "License :: OSI Approved :: MIT License",

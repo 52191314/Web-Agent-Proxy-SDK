@@ -8,6 +8,25 @@ interface Browser {
     platform: string;
     userAgent?: string;
   };
+  capabilities?: {
+    binaryScreenshots?: boolean;
+    mobileViewport?: boolean;
+    encryptedPayloads?: boolean;
+    [key: string]: unknown;
+  };
+  health?: {
+    state: "healthy" | "degraded" | "unhealthy";
+    consecutiveFailures: number;
+    totalFailures: number;
+    totalSuccesses: number;
+    inflightRequests: number;
+    lastSeen: number;
+    lastSuccessAt?: number;
+    lastFailureAt?: number;
+    lastError?: string;
+    circuitOpenedUntil?: number;
+    averageLatencyMs?: number;
+  };
   status: "idle" | "busy";
 }
 
@@ -15,22 +34,28 @@ interface Stats {
   totalRequests: number;
   successfulRequests: number;
   failedRequests: number;
+  failoverRetries: number;
+  circuitBreakerTrips: number;
   bytesTransferred: number;
 }
 
 interface RequestLog {
   id: string;
   clientId: string;
+  sessionKey?: string;
+  profileId?: string;
   url: string;
   method: string;
   action: string;
-  status: "pending" | "success" | "failed";
+  status: "pending" | "success" | "failed" | "awaiting_human";
   statusCode?: number;
   latency?: number;
   error?: string;
   timestamp: number;
   payload?: any;
   encrypted?: boolean;
+  attempt?: number;
+  binaryTransport?: boolean;
 }
 
 export default function App() {
@@ -40,8 +65,12 @@ export default function App() {
     totalRequests: 0,
     successfulRequests: 0,
     failedRequests: 0,
+    failoverRetries: 0,
+    circuitBreakerTrips: 0,
     bytesTransferred: 0,
   });
+  const [queueDepth, setQueueDepth] = useState(0);
+  const [rotationPolicy, setRotationPolicy] = useState("round-robin");
   const [logs, setLogs] = useState<RequestLog[]>([]);
   const [selectedLogId, setSelectedLogId] = useState<string | null>(null);
 
@@ -56,73 +85,77 @@ export default function App() {
   const wsRef = useRef<WebSocket | null>(null);
 
   useEffect(() => {
-    // Determine WS address: if Vite dev server (port 5173/etc), point to port 8080. Otherwise same host.
-    const isDev = window.location.port !== "8080" && window.location.port !== "";
-    const wsHost = isDev ? `${window.location.hostname}:8080` : window.location.host;
-    const wsProtocol = window.location.protocol === "https:" ? "wss:" : "ws:";
-    const wsUrl = `${wsProtocol}//${wsHost}/ws`;
+    let reconnectTimer: number | undefined;
+    let pingInterval: number | undefined;
+    let shouldReconnect = true;
 
-    console.log("[Dashboard] Connecting to WS:", wsUrl);
-    const ws = new WebSocket(wsUrl);
-    wsRef.current = ws;
+    const connect = () => {
+      const isDev = window.location.port !== "8080" && window.location.port !== "";
+      const wsHost = isDev ? `${window.location.hostname}:8080` : window.location.host;
+      const wsProtocol = window.location.protocol === "https:" ? "wss:" : "ws:";
+      const wsUrl = `${wsProtocol}//${wsHost}/ws`;
 
-    ws.onopen = () => {
-      setConnected(true);
-      // Register as dashboard
-      ws.send(JSON.stringify({ type: "REGISTER", role: "DASHBOARD" }));
-    };
+      console.log("[Dashboard] Connecting to WS:", wsUrl);
+      const ws = new WebSocket(wsUrl);
+      wsRef.current = ws;
 
-    ws.onmessage = (event) => {
-      try {
-        const msg = JSON.parse(event.data);
-        if (msg.type === "SYSTEM_STATUS") {
-          setBrowsers(msg.payload.browsers);
-          setStats(msg.payload.stats);
-          
-          // Auto-select first browser in playground if none selected
-          if (msg.payload.browsers.length > 0 && !playgroundBrowser) {
-            // Find first idle one or just the first one
-            setPlaygroundBrowser(msg.payload.browsers[0].id);
-          }
-        } else if (msg.type === "REQUEST_LOG") {
-          setLogs((prev) => {
-            const entryIndex = prev.findIndex((l) => l.id === msg.payload.id);
-            if (entryIndex > -1) {
-              const updated = [...prev];
-              updated[entryIndex] = { ...updated[entryIndex], ...msg.payload };
-              return updated;
-            } else {
+      ws.onopen = () => {
+        setConnected(true);
+        ws.send(JSON.stringify({ type: "REGISTER", role: "DASHBOARD" }));
+      };
+
+      ws.onmessage = (event) => {
+        try {
+          const msg = JSON.parse(event.data);
+          if (msg.type === "SYSTEM_STATUS") {
+            setBrowsers(msg.payload.browsers);
+            setStats(current => ({ ...current, ...msg.payload.stats }));
+            setQueueDepth(msg.payload.queuedRequestsCount || 0);
+            setRotationPolicy(msg.payload.rotationPolicy || "round-robin");
+            setPlaygroundBrowser(current => current || msg.payload.browsers[0]?.id || "");
+          } else if (msg.type === "REQUEST_LOG") {
+            setLogs((prev) => {
+              const entryIndex = prev.findIndex((l) => l.id === msg.payload.id);
+              if (entryIndex > -1) {
+                const updated = [...prev];
+                updated[entryIndex] = { ...updated[entryIndex], ...msg.payload };
+                return updated;
+              }
               return [msg.payload, ...prev].slice(0, 100);
-            }
-          });
+            });
+          }
+        } catch (err) {
+          console.error("[Dashboard] Error handling socket message:", err);
         }
-      } catch (err) {
-        console.error("[Dashboard] Error handling socket message:", err);
-      }
+      };
+
+      ws.onclose = () => {
+        setConnected(false);
+        if (pingInterval) {
+          window.clearInterval(pingInterval);
+          pingInterval = undefined;
+        }
+        if (shouldReconnect) {
+          reconnectTimer = window.setTimeout(connect, 3000);
+        }
+      };
+
+      pingInterval = window.setInterval(() => {
+        if (ws.readyState === WebSocket.OPEN) {
+          ws.send(JSON.stringify({ type: "PING" }));
+        }
+      }, 25000);
     };
 
-    ws.onclose = () => {
-      setConnected(false);
-      // Reconnect after 3 seconds
-      setTimeout(() => {
-        if (wsRef.current === ws) {
-          // Trigger effect reload
-          setConnected((c) => c);
-        }
-      }, 3000);
-    };
-
-    const pingInterval = setInterval(() => {
-      if (ws.readyState === WebSocket.OPEN) {
-        ws.send(JSON.stringify({ type: "PING" }));
-      }
-    }, 25000);
+    connect();
 
     return () => {
-      clearInterval(pingInterval);
-      ws.close();
+      shouldReconnect = false;
+      if (reconnectTimer) window.clearTimeout(reconnectTimer);
+      if (pingInterval) window.clearInterval(pingInterval);
+      wsRef.current?.close();
     };
-  }, [playgroundBrowser]);
+  }, []);
 
   const handleRunPlayground = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -174,6 +207,9 @@ export default function App() {
     stats.totalRequests > 0
       ? Math.round((stats.successfulRequests / stats.totalRequests) * 100)
       : 100;
+  const healthyRunners = browsers.filter(browser => browser.health?.state !== "unhealthy").length;
+  const unavailableRunners = browsers.length - healthyRunners;
+  const formattedRotationPolicy = rotationPolicy.replace(/-/g, " ");
 
 
   return (
@@ -184,7 +220,7 @@ export default function App() {
           <h1>
             WAP <span style={{ color: "var(--text-muted)", fontWeight: 300 }}>//</span> Web Agent Proxy
           </h1>
-          <p>Orchestrate residential scraping sessions for autonomous AI agents</p>
+          <p>Orchestrate authorized browser sessions for agent workflows</p>
         </div>
         <div className="connection-badge">
           <span className={`status-indicator ${connected ? "active" : "inactive"}`} />
@@ -194,19 +230,30 @@ export default function App() {
 
       {/* Stats Strip */}
       <section className="stats-strip">
-        <div className="glass-panel stat-card cyan-theme">
+        <div className="glass-panel stat-card azure-theme">
           <span className="stat-label">Total Requests</span>
           <span className="stat-value">{stats.totalRequests}</span>
         </div>
         <div className="glass-panel stat-card">
           <span className="stat-label">Success Rate</span>
-          <span className="stat-value" style={{ color: successRate > 80 ? "var(--accent-green)" : "var(--accent-red)" }}>
+          <span className={`stat-value ${successRate > 80 ? "stat-value-solid" : "stat-value-muted"}`}>
             {successRate}%
           </span>
         </div>
-        <div className="glass-panel stat-card purple-theme">
+        <div className="glass-panel stat-card azure-theme">
           <span className="stat-label">Active Runners</span>
-          <span className="stat-value">{browsers.length}</span>
+          <span className="stat-value">{healthyRunners}</span>
+          <span className="stat-footnote">{unavailableRunners} unavailable</span>
+        </div>
+        <div className="glass-panel stat-card">
+          <span className="stat-label">Queue Depth</span>
+          <span className="stat-value">{queueDepth}</span>
+          <span className="stat-footnote">{formattedRotationPolicy}</span>
+        </div>
+        <div className="glass-panel stat-card">
+          <span className="stat-label">Failover Retries</span>
+          <span className="stat-value">{stats.failoverRetries}</span>
+          <span className="stat-footnote">{stats.circuitBreakerTrips} circuit trips</span>
         </div>
         <div className="glass-panel stat-card">
           <span className="stat-label">Bandwidth Routed</span>
@@ -242,15 +289,23 @@ export default function App() {
                       <div style={{ display: "flex", alignItems: "center" }}>
                         <span className="client-name">{b.metadata.name}</span>
                         <span className="client-tag">{b.metadata.platform}</span>
+                        {b.capabilities?.binaryScreenshots && <span className="client-tag neutral">binary screenshots</span>}
+                        {b.capabilities?.encryptedPayloads && <span className="client-tag neutral">E2EE</span>}
                       </div>
                       <span className="client-id">{b.id}</span>
+                      {b.health?.lastError && (
+                        <span className="client-error" title={b.health.lastError}>{b.health.lastError}</span>
+                      )}
                     </div>
-                    <div style={{ display: "flex", alignItems: "center" }}>
+                    <div className="client-health">
                       <span
                         className={`status-indicator ${b.status === "idle" ? "active" : "busy"}`}
                       />
-                      <span style={{ fontSize: "0.85rem", color: "var(--text-secondary)" }}>
-                        {b.status.toUpperCase()}
+                      <span className={`health-pill ${b.health?.state || "healthy"}`}>
+                        {(b.health?.state || "healthy").toUpperCase()}
+                      </span>
+                      <span className="client-latency">
+                        {b.health?.averageLatencyMs ? `${b.health.averageLatencyMs}ms avg` : b.status.toUpperCase()}
                       </span>
                     </div>
                   </div>
@@ -301,6 +356,7 @@ export default function App() {
                   >
                     <option value="scrape">Scrape HTML</option>
                     <option value="screenshot">Capture Screenshot</option>
+                    <option value="markdown">Extract Markdown</option>
                   </select>
                 </div>
               </div>
@@ -407,18 +463,17 @@ export default function App() {
                         <span className={`log-method ${log.method}`}>
                           {log.method}
                         </span>
-                        {log.encrypted && (
-                          <span style={{ fontSize: "0.95rem", color: "var(--accent-purple)", marginRight: 4 }} title="End-to-End Encrypted">
-                            🔒
-                          </span>
+                        {log.encrypted && <span className="log-flag" title="End-to-End Encrypted">E2EE</span>}
+                        {log.binaryTransport && (
+                          <span className="log-flag" title="Screenshot transported over binary WebSocket frames">BIN</span>
                         )}
-                        <span className="log-url" style={{ color: log.encrypted ? "var(--accent-purple)" : "inherit" }} title={log.url}>
+                        <span className={`log-url${log.encrypted ? " encrypted" : ""}`} title={log.url}>
                           {log.url}
                         </span>
                       </div>
                       <div style={{ display: "flex", alignItems: "center", gap: 12 }}>
                         <span className={`log-status ${log.status}`}>
-                          {log.status.toUpperCase()}
+                          {log.status === "awaiting_human" ? "AWAITING HUMAN" : log.status.toUpperCase()}
                           {log.statusCode ? ` (${log.statusCode})` : ""}
                         </span>
                         <span className="log-time">{dateStr}</span>
@@ -435,10 +490,34 @@ export default function App() {
                           <span className="detail-label">Browser Client ID</span>
                           <span className="detail-value">{log.clientId}</span>
                         </div>
+                        {log.sessionKey && (
+                          <div className="detail-row">
+                            <span className="detail-label">Session Key</span>
+                            <span className="detail-value accent">{log.sessionKey}</span>
+                          </div>
+                        )}
+                        {log.profileId && (
+                          <div className="detail-row">
+                            <span className="detail-label">Profile ID</span>
+                            <span className="detail-value accent">{log.profileId}</span>
+                          </div>
+                        )}
                         <div className="detail-row">
                           <span className="detail-label">Action</span>
                           <span className="detail-value">{log.action}</span>
                         </div>
+                        {log.attempt && (
+                          <div className="detail-row">
+                            <span className="detail-label">Attempt</span>
+                            <span className="detail-value">{log.attempt}</span>
+                          </div>
+                        )}
+                        {log.binaryTransport && (
+                          <div className="detail-row">
+                            <span className="detail-label">Transport</span>
+                            <span className="detail-value">Binary screenshot frames</span>
+                          </div>
+                        )}
                         {log.latency && (
                           <div className="detail-row">
                             <span className="detail-label">Latency</span>
@@ -446,7 +525,7 @@ export default function App() {
                           </div>
                         )}
                         {log.error && (
-                          <div className="detail-row" style={{ color: "var(--accent-red)" }}>
+                          <div className="detail-row error-row">
                             <span className="detail-label">Error</span>
                             <span className="detail-value">{log.error}</span>
                           </div>

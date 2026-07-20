@@ -1,20 +1,34 @@
 @import url('https://fonts.googleapis.com/css2?family=Space+Grotesk:wght@300;400;500;600;700&family=JetBrains+Mono:wght@400;500&display=swap');
 
+/* Palette: black, white, azure / light blue only */
 :root {
-  --bg-color: #08090f;
-  --panel-bg: rgba(13, 17, 28, 0.7);
-  --panel-border: rgba(255, 255, 255, 0.06);
-  --panel-glow: rgba(102, 252, 241, 0.02);
-  
-  --accent-cyan: #00f2fe;
-  --accent-purple: #9d4edd;
-  --accent-green: #39ff14;
-  --accent-red: #ff3838;
-  
-  --text-primary: #f1f3f9;
-  --text-secondary: #9094a6;
-  --text-muted: #5c6070;
-  
+  --bg-color: #000000;
+  --bg-elevated: #0a0a0a;
+  --panel-bg: rgba(10, 14, 22, 0.85);
+  --panel-border: rgba(255, 255, 255, 0.1);
+  --panel-glow: rgba(56, 189, 248, 0.04);
+
+  --azure: #38bdf8;
+  --azure-bright: #7dd3fc;
+  --azure-soft: #bae6fd;
+  --azure-deep: #0ea5e9;
+  --azure-muted: #38bdf8;
+
+  --accent-cyan: var(--azure);
+  --accent-primary: var(--azure);
+  --accent-secondary: var(--azure-bright);
+  /* Semantic aliases stay in palette (no green/red/purple/orange) */
+  --accent-success: var(--azure-bright);
+  --accent-warn: var(--azure-soft);
+  --accent-danger: #ffffff;
+  --accent-purple: var(--azure-bright);
+  --accent-green: var(--azure-bright);
+  --accent-red: #ffffff;
+
+  --text-primary: #ffffff;
+  --text-secondary: rgba(255, 255, 255, 0.72);
+  --text-muted: rgba(255, 255, 255, 0.45);
+
   --glass-blur: blur(16px);
   --transition-smooth: all 0.3s cubic-bezier(0.4, 0, 0.2, 1);
 }
@@ -34,7 +48,7 @@ body {
   position: relative;
 }
 
-/* Cyber ambient light points */
+/* Ambient azure glow only */
 body::before {
   content: '';
   position: absolute;
@@ -43,7 +57,7 @@ body::before {
   width: 50%;
   height: 50%;
   border-radius: 50%;
-  background: radial-gradient(circle, rgba(157, 78, 221, 0.15) 0%, rgba(0, 0, 0, 0) 70%);
+  background: radial-gradient(circle, rgba(56, 189, 248, 0.12) 0%, rgba(0, 0, 0, 0) 70%);
   pointer-events: none;
   z-index: 0;
 }
@@ -56,12 +70,11 @@ body::after {
   width: 50%;
   height: 50%;
   border-radius: 50%;
-  background: radial-gradient(circle, rgba(0, 242, 254, 0.1) 0%, rgba(0, 0, 0, 0) 70%);
+  background: radial-gradient(circle, rgba(125, 211, 252, 0.08) 0%, rgba(0, 0, 0, 0) 70%);
   pointer-events: none;
   z-index: 0;
 }
 
-/* Glassmorphism containers */
 .glass-panel {
   background: var(--panel-bg);
   border: 1px solid var(--panel-border);
@@ -69,7 +82,7 @@ body::after {
   -webkit-backdrop-filter: var(--glass-blur);
   border-radius: 16px;
   padding: 24px;
-  box-shadow: 0 8px 32px 0 rgba(0, 0, 0, 0.37);
+  box-shadow: 0 8px 32px 0 rgba(0, 0, 0, 0.5);
   position: relative;
   overflow: hidden;
   transition: var(--transition-smooth);
@@ -82,50 +95,47 @@ body::after {
   left: 0;
   right: 0;
   height: 1px;
-  background: linear-gradient(90deg, rgba(255, 255, 255, 0.1), rgba(255, 255, 255, 0));
+  background: linear-gradient(90deg, rgba(255, 255, 255, 0.18), rgba(56, 189, 248, 0.25), rgba(255, 255, 255, 0));
   pointer-events: none;
 }
 
 .glass-panel:hover {
-  border-color: rgba(0, 242, 254, 0.2);
-  box-shadow: 0 8px 32px 0 rgba(0, 242, 254, 0.05);
+  border-color: rgba(56, 189, 248, 0.35);
+  box-shadow: 0 8px 32px 0 rgba(56, 189, 248, 0.08);
 }
 
-/* Scrollbar customization */
 ::-webkit-scrollbar {
   width: 8px;
   height: 8px;
 }
 
 ::-webkit-scrollbar-track {
-  background: rgba(8, 9, 15, 0.5);
+  background: rgba(0, 0, 0, 0.6);
 }
 
 ::-webkit-scrollbar-thumb {
-  background: rgba(255, 255, 255, 0.1);
+  background: rgba(255, 255, 255, 0.15);
   border-radius: 4px;
   transition: var(--transition-smooth);
 }
 
 ::-webkit-scrollbar-thumb:hover {
-  background: var(--accent-cyan);
+  background: var(--azure);
 }
 
-/* Code fonts */
 code, pre {
   font-family: 'JetBrains Mono', source-code-pro, Menlo, Monaco, Consolas, 'Courier New', monospace;
 }
 
-/* Keyframes */
 @keyframes pulse-glow {
   0% {
-    box-shadow: 0 0 5px rgba(0, 242, 254, 0.2);
+    box-shadow: 0 0 5px rgba(56, 189, 248, 0.25);
   }
   50% {
-    box-shadow: 0 0 15px rgba(0, 242, 254, 0.6);
+    box-shadow: 0 0 15px rgba(56, 189, 248, 0.55);
   }
   100% {
-    box-shadow: 0 0 5px rgba(0, 242, 254, 0.2);
+    box-shadow: 0 0 5px rgba(56, 189, 248, 0.25);
   }
 }
 
@@ -133,7 +143,6 @@ code, pre {
   to { transform: rotate(360deg); }
 }
 
-/* Global utility classes */
 .status-indicator {
   display: inline-block;
   width: 8px;
@@ -143,16 +152,16 @@ code, pre {
 }
 
 .status-indicator.active {
-  background-color: var(--accent-green);
-  box-shadow: 0 0 8px var(--accent-green);
+  background-color: var(--azure-bright);
+  box-shadow: 0 0 8px var(--azure);
 }
 
 .status-indicator.inactive {
-  background-color: var(--text-muted);
+  background-color: rgba(255, 255, 255, 0.35);
 }
 
 .status-indicator.busy {
-  background-color: var(--accent-cyan);
-  box-shadow: 0 0 8px var(--accent-cyan);
+  background-color: var(--azure);
+  box-shadow: 0 0 8px var(--azure);
   animation: pulse-glow 2s infinite;
 }

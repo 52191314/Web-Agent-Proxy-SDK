@@ -1,4 +1,11 @@
 import { deriveKey, encryptPayload, decryptPayload } from "./crypto-helper.js";
+import {
+  WAPError,
+  BridgeConnectionError,
+  RunnerOfflineError,
+  RequestTimeoutError,
+  AuthenticationError,
+} from "./errors.js";
 
 export interface InteractStep {
   type: "goto" | "click" | "fill" | "press" | "wait" | "waitForURL";
@@ -27,6 +34,7 @@ export interface InteractOptions {
   sessionKey?: string;
   failoverRetries?: number;
   idempotent?: boolean;
+  maxRetries?: number;
 }
 
 export interface ProxyRequestOptions {
@@ -41,6 +49,7 @@ export interface ProxyRequestOptions {
   result?: { type: "scrape" | "screenshot" | "markdown" | "none" };
   failoverRetries?: number;
   idempotent?: boolean;
+  maxRetries?: number;
 }
 
 export interface ProxyResponse {
@@ -82,18 +91,31 @@ export interface BrowserClientInfo {
   status: "idle" | "busy";
 }
 
+export interface WebAgentProxyClientOptions {
+  bridgeUrl?: string;
+  defaultClientId?: string;
+  encryptionKey?: string;
+  apiKey?: string;
+  maxRetries?: number;
+  retryDelayMs?: number;
+}
+
 export class WebAgentProxyClient {
   private bridgeUrl: string;
   private defaultClientId?: string;
   private encryptionKey?: string;
   private apiKey?: string;
+  private maxRetries: number;
+  private retryDelayMs: number;
 
-  constructor(options: { bridgeUrl?: string; defaultClientId?: string; encryptionKey?: string; apiKey?: string } = {}) {
+  constructor(options: WebAgentProxyClientOptions = {}) {
     // Default to localhost bridge
     this.bridgeUrl = (options.bridgeUrl || "http://localhost:8080").replace(/\/$/, "");
     this.defaultClientId = options.defaultClientId;
     this.encryptionKey = options.encryptionKey;
     this.apiKey = options.apiKey;
+    this.maxRetries = options.maxRetries ?? 0;
+    this.retryDelayMs = options.retryDelayMs ?? 200;
   }
 
   private getAuthHeaders(): Record<string, string> {
@@ -104,15 +126,115 @@ export class WebAgentProxyClient {
     return headers;
   }
 
+  private async fetchWithRetry(
+    url: string,
+    init: RequestInit,
+    maxRetries: number
+  ): Promise<Response> {
+    let attempt = 0;
+    while (true) {
+      try {
+        const response = await fetch(url, init);
+        if (response.ok) {
+          return response;
+        }
+
+        const isRetriableStatus = [502, 503, 504].includes(response.status);
+        if (isRetriableStatus && attempt < maxRetries) {
+          attempt++;
+          await new Promise((resolve) => setTimeout(resolve, this.retryDelayMs * attempt));
+          continue;
+        }
+
+        return response;
+      } catch (err: any) {
+        if (attempt < maxRetries) {
+          attempt++;
+          await new Promise((resolve) => setTimeout(resolve, this.retryDelayMs * attempt));
+          continue;
+        }
+        throw new BridgeConnectionError(
+          `Failed to connect to bridge server at ${this.bridgeUrl}: ${err?.message || err}`,
+          undefined,
+          "Ensure bridge server is running via `npm run start:all` or `npm run dev:server`, and check bridgeUrl configuration."
+        );
+      }
+    }
+  }
+
+  private async handleHttpError(response: Response): Promise<never> {
+    const errorData = (await response.json().catch(() => ({}))) as any;
+    const errorMsg = errorData.error || response.statusText || `HTTP Error ${response.status}`;
+    const status = response.status || 500;
+
+    if (status === 401) {
+      throw new AuthenticationError(
+        errorMsg,
+        status,
+        "Check that the API key provided in options is valid and correctly configured."
+      );
+    }
+
+    if (status === 502 || status === 503) {
+      throw new RunnerOfflineError(
+        errorMsg,
+        status,
+        "Ensure at least one Playwright browser runner is connected to the bridge server via `npm run dev:simulator`."
+      );
+    }
+
+    if (status === 504) {
+      throw new RequestTimeoutError(
+        errorMsg,
+        status,
+        "Request timed out waiting for browser runner or execution. Try increasing timeout settings or checking target URL."
+      );
+    }
+
+    if (/runner|no browser/i.test(errorMsg)) {
+      throw new RunnerOfflineError(
+        errorMsg,
+        status,
+        "Ensure at least one Playwright browser runner is connected to the bridge server via `npm run dev:simulator`."
+      );
+    }
+
+    if (/timeout/i.test(errorMsg)) {
+      throw new RequestTimeoutError(
+        errorMsg,
+        status,
+        "Request timed out waiting for browser runner or execution. Try increasing timeout settings or checking target URL."
+      );
+    }
+
+    if (/unauthorized|api key|authentication/i.test(errorMsg)) {
+      throw new AuthenticationError(
+        errorMsg,
+        status,
+        "Check that the API key provided in options is valid and correctly configured."
+      );
+    }
+
+    throw new WAPError(
+      errorMsg,
+      "PROXY_ERROR",
+      status,
+      "Check bridge server logs for details."
+    );
+  }
+
   /**
    * Retrieves a list of all active browser clients connected to the bridge.
    */
-  async getBrowsers(): Promise<BrowserClientInfo[]> {
-    const response = await fetch(`${this.bridgeUrl}/api/browsers`, {
-      headers: this.getAuthHeaders(),
-    });
+  async getBrowsers(options?: { maxRetries?: number }): Promise<BrowserClientInfo[]> {
+    const maxRetries = options?.maxRetries ?? this.maxRetries;
+    const response = await this.fetchWithRetry(
+      `${this.bridgeUrl}/api/browsers`,
+      { headers: this.getAuthHeaders() },
+      maxRetries
+    );
     if (!response.ok) {
-      throw new Error(`Failed to fetch active browsers: ${response.statusText}`);
+      await this.handleHttpError(response);
     }
     return response.json() as Promise<BrowserClientInfo[]>;
   }
@@ -125,6 +247,7 @@ export class WebAgentProxyClient {
     options: ProxyRequestOptions & { clientId?: string } = {}
   ): Promise<ProxyResponse> {
     const clientId = options.clientId || this.defaultClientId || "auto";
+    const maxRetries = options.maxRetries ?? this.maxRetries;
 
     let requestBody: any = {
       clientId,
@@ -144,6 +267,12 @@ export class WebAgentProxyClient {
     if (options.persistProfile !== undefined) {
       requestBody.persistProfile = options.persistProfile;
     }
+    if (options.steps !== undefined) {
+      requestBody.steps = options.steps;
+    }
+    if (options.result !== undefined) {
+      requestBody.result = options.result;
+    }
     if (options.failoverRetries !== undefined) {
       requestBody.failoverRetries = options.failoverRetries;
     }
@@ -153,7 +282,17 @@ export class WebAgentProxyClient {
 
     if (this.encryptionKey) {
       const key = deriveKey(this.encryptionKey);
-      const plaintextPayload = JSON.stringify({ url, action, method, headers, cookies, profileId: options.profileId, persistProfile: options.persistProfile });
+      const plaintextPayload = JSON.stringify({
+        url,
+        action,
+        method,
+        headers,
+        cookies,
+        profileId: options.profileId,
+        persistProfile: options.persistProfile,
+        steps: options.steps,
+        result: options.result,
+      });
       const encrypted = encryptPayload(plaintextPayload, key);
 
       requestBody.url = "[Encrypted]";
@@ -171,22 +310,25 @@ export class WebAgentProxyClient {
       requestBody.persistProfile = options.persistProfile;
     }
 
-    const response = await fetch(`${this.bridgeUrl}/api/request`, {
-      method: "POST",
-      headers: this.getAuthHeaders(),
-      body: JSON.stringify(requestBody),
-    });
+    const response = await this.fetchWithRetry(
+      `${this.bridgeUrl}/api/request`,
+      {
+        method: "POST",
+        headers: this.getAuthHeaders(),
+        body: JSON.stringify(requestBody),
+      },
+      maxRetries
+    );
 
     if (!response.ok) {
-      const errorData = (await response.json().catch(() => ({}))) as any;
-      throw new Error(errorData.error || `Proxy Request Failed: ${response.statusText}`);
+      await this.handleHttpError(response);
     }
 
     const responseData = (await response.json()) as any;
 
     if (responseData.encrypted) {
       if (!this.encryptionKey) {
-        throw new Error("Received encrypted response, but no encryptionKey is configured.");
+        throw new WAPError("Received encrypted response, but no encryptionKey is configured.", "ENCRYPTION_ERROR");
       }
       const key = deriveKey(this.encryptionKey);
       const decryptedJson = decryptPayload(

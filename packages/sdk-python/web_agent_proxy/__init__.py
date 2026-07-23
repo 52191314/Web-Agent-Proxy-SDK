@@ -1,4 +1,11 @@
 from .client import WebAgentProxyClient, ProxyResponse
+from .errors import (
+    WAPError,
+    BridgeConnectionError,
+    RunnerOfflineError,
+    RequestTimeoutError,
+    AuthenticationError,
+)
 from .llamaindex import get_wap_tools
 
 # LangChain adapters are optional (require langchain-core). Import lazily-safe.
@@ -16,6 +23,11 @@ except ImportError:  # pragma: no cover
 __all__ = [
     "WebAgentProxyClient",
     "ProxyResponse",
+    "WAPError",
+    "BridgeConnectionError",
+    "RunnerOfflineError",
+    "RequestTimeoutError",
+    "AuthenticationError",
     "WAPWebScraperTool",
     "WAPScreenshotTool",
     "get_wap_langchain_tools",

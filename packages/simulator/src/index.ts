@@ -52,9 +52,10 @@ function sendBinaryScreenshotResponse(
 
 async function getBrowser(): Promise<Browser> {
   if (!browserInstance) {
-    console.log("[Simulator] Launching Chromium instance...");
+    const isHeadless = process.env.HEADLESS !== "false";
+    console.log(`[Simulator] Launching Chromium instance (headless: ${isHeadless})...`);
     browserInstance = await chromium.launch({
-      headless: process.env.HEADLESS !== "false",
+      headless: isHeadless,
       channel: process.env.PLAYWRIGHT_CHANNEL,
       args: process.env.PLAYWRIGHT_ARGS?.split(" ").filter(Boolean),
     });

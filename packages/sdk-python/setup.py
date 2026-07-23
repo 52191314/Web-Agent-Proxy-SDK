@@ -6,7 +6,7 @@ PACKAGE_DIR = Path(__file__).parent
 
 setup(
     name="web-agent-proxy",
-    version="1.0.0",
+    version="1.1.0",
     description="Python SDK client for Web Agent Proxy",
     long_description=(PACKAGE_DIR / "README.md").read_text(encoding="utf-8"),
     long_description_content_type="text/markdown",

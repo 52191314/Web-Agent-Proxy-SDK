@@ -1,14 +1,25 @@
-import requests
+import base64
 import hashlib
 import json
-import base64
 import os
-from typing import Dict, List, Any, Optional
+import time
+from typing import Any, Dict, List, Optional
+
+import requests
+
+from .errors import (
+    AuthenticationError,
+    BridgeConnectionError,
+    RequestTimeoutError,
+    RunnerOfflineError,
+    WAPError,
+)
 
 try:
     from cryptography.hazmat.primitives.ciphers.aead import AESGCM
 except ImportError:
     AESGCM = None
+
 
 class ProxyResponse:
     def __init__(self, data: Dict[str, Any]):
@@ -41,12 +52,16 @@ class WebAgentProxyClient:
         encryption_key: Optional[str] = None,
         api_key: Optional[str] = None,
         default_session_key: Optional[str] = None,
+        max_retries: int = 0,
+        retry_delay: float = 0.2,
     ):
         self.bridge_url = bridge_url.rstrip("/")
         self.default_client_id = default_client_id
         self.encryption_key = encryption_key
         self.api_key = api_key
         self.default_session_key = default_session_key
+        self.max_retries = max_retries
+        self.retry_delay = retry_delay
 
     def _get_auth_headers(self) -> Dict[str, str]:
         headers = {"Content-Type": "application/json"}
@@ -54,10 +69,119 @@ class WebAgentProxyClient:
             headers["Authorization"] = f"Bearer {self.api_key}"
         return headers
 
-    def get_browsers(self) -> List[Dict[str, Any]]:
+    def _request_with_retry(
+        self,
+        method: str,
+        url: str,
+        max_retries: int,
+        **kwargs,
+    ) -> requests.Response:
+        attempt = 0
+        while True:
+            try:
+                if method.upper() == "GET":
+                    resp = requests.get(url, **kwargs)
+                else:
+                    resp = requests.post(url, **kwargs)
+
+                status_code = getattr(resp, "status_code", 200)
+                if isinstance(status_code, int):
+                    if status_code == 200:
+                        return resp
+                    if status_code in (502, 503, 504) and attempt < max_retries:
+                        attempt += 1
+                        time.sleep(self.retry_delay * attempt)
+                        continue
+                return resp
+            except (requests.exceptions.ConnectionError, requests.exceptions.Timeout, requests.exceptions.RequestException) as exc:
+                if attempt < max_retries:
+                    attempt += 1
+                    time.sleep(self.retry_delay * attempt)
+                    continue
+
+                if isinstance(exc, requests.exceptions.Timeout):
+                    raise RequestTimeoutError(
+                        f"Request timed out connecting to bridge server at {self.bridge_url}: {exc}",
+                        troubleshooting_advice="Request timed out connecting to bridge server. Check network connectivity or bridge server response.",
+                    ) from exc
+                else:
+                    raise BridgeConnectionError(
+                        f"Failed to connect to bridge server at {self.bridge_url}: {exc}",
+                        troubleshooting_advice="Ensure bridge server is running via `npm run start:all` or `npm run dev:server`, and check bridge_url configuration.",
+                    ) from exc
+
+    def _handle_http_error(self, response: requests.Response) -> None:
+        try:
+            err_msg = response.json().get("error", response.text)
+        except Exception:
+            err_msg = getattr(response, "text", "") or f"HTTP Error {getattr(response, 'status_code', 500)}"
+
+        status_code = getattr(response, "status_code", 500)
+        if not isinstance(status_code, int):
+            status_code = 500
+
+        if status_code == 401:
+            raise AuthenticationError(
+                err_msg,
+                status_code=401,
+                troubleshooting_advice="Check that the API key provided in options is valid and correctly configured.",
+            )
+
+        if status_code in (502, 503):
+            raise RunnerOfflineError(
+                err_msg,
+                status_code=status_code,
+                troubleshooting_advice="Ensure at least one Playwright browser runner is connected to the bridge server via `npm run dev:simulator`.",
+            )
+
+        if status_code == 504:
+            raise RequestTimeoutError(
+                err_msg,
+                status_code=504,
+                troubleshooting_advice="Request timed out waiting for browser runner or execution. Try increasing timeout settings or checking target URL.",
+            )
+
+        err_msg_lower = str(err_msg).lower()
+        if "runner" in err_msg_lower or "no browser" in err_msg_lower:
+            raise RunnerOfflineError(
+                err_msg,
+                status_code=status_code,
+                troubleshooting_advice="Ensure at least one Playwright browser runner is connected to the bridge server via `npm run dev:simulator`.",
+            )
+
+        if "timeout" in err_msg_lower:
+            raise RequestTimeoutError(
+                err_msg,
+                status_code=status_code,
+                troubleshooting_advice="Request timed out waiting for browser runner or execution. Try increasing timeout settings or checking target URL.",
+            )
+
+        if "unauthorized" in err_msg_lower or "api key" in err_msg_lower or "authentication" in err_msg_lower:
+            raise AuthenticationError(
+                err_msg,
+                status_code=status_code,
+                troubleshooting_advice="Check that the API key provided in options is valid and correctly configured.",
+            )
+
+        raise WAPError(
+            err_msg,
+            code="PROXY_ERROR",
+            status_code=status_code,
+            troubleshooting_advice="Check bridge server logs for details.",
+        )
+
+    def get_browsers(self, max_retries: Optional[int] = None) -> List[Dict[str, Any]]:
         """Retrieves a list of all active browser clients connected to the bridge."""
-        response = requests.get(f"{self.bridge_url}/api/browsers", headers=self._get_auth_headers())
-        response.raise_for_status()
+        retries = self.max_retries if max_retries is None else max_retries
+        response = self._request_with_retry(
+            "GET",
+            f"{self.bridge_url}/api/browsers",
+            max_retries=retries,
+            headers=self._get_auth_headers(),
+        )
+        status_code = getattr(response, "status_code", 200)
+        if isinstance(status_code, int) and status_code != 200:
+            self._handle_http_error(response)
         return response.json()
 
     def request(
@@ -75,10 +199,12 @@ class WebAgentProxyClient:
         result: Optional[Dict[str, str]] = None,
         failover_retries: Optional[int] = None,
         idempotent: Optional[bool] = None,
+        max_retries: Optional[int] = None,
     ) -> ProxyResponse:
         """Routes a web request through a registered browser client."""
         target_client_id = client_id or self.default_client_id or "auto"
         target_session_key = session_key or self.default_session_key
+        target_max_retries = self.max_retries if max_retries is None else max_retries
 
         payload = {
             "clientId": target_client_id,
@@ -108,12 +234,10 @@ class WebAgentProxyClient:
                     "Please install it using 'pip install cryptography'."
                 )
 
-            # Derive key
             key_bytes = hashlib.sha256(self.encryption_key.encode("utf-8")).digest()
             aesgcm = AESGCM(key_bytes)
             iv = os.urandom(12)
 
-            # Encrypt payload parameters (include profile fields inside ciphertext)
             plaintext_parts = {
                 "url": url,
                 "action": action,
@@ -131,7 +255,6 @@ class WebAgentProxyClient:
                 plaintext_parts["result"] = result
             plaintext = json.dumps(plaintext_parts)
 
-            # AESGCM.encrypt returns ciphertext + 16-byte GCM tag
             encrypted_bytes = aesgcm.encrypt(iv, plaintext.encode("utf-8"), None)
             tag_bytes = encrypted_bytes[-16:]
             data_bytes = encrypted_bytes[:-16]
@@ -152,24 +275,23 @@ class WebAgentProxyClient:
             if result is not None:
                 payload["result"] = result
 
-        response = requests.post(
+        response = self._request_with_retry(
+            "POST",
             f"{self.bridge_url}/api/request",
+            max_retries=target_max_retries,
             json=payload,
-            headers=self._get_auth_headers()
+            headers=self._get_auth_headers(),
         )
 
-        if response.status_code != 200:
-            try:
-                err_msg = response.json().get("error", response.text)
-            except Exception:
-                err_msg = response.text
-            raise RuntimeError(f"Proxy request failed (Status {response.status_code}): {err_msg}")
+        status_code = getattr(response, "status_code", 200)
+        if isinstance(status_code, int) and status_code != 200:
+            self._handle_http_error(response)
 
         response_data = response.json()
 
         if response_data.get("encrypted"):
             if not self.encryption_key:
-                raise RuntimeError("Received encrypted response, but no encryption_key is configured.")
+                raise WAPError("Received encrypted response, but no encryption_key is configured.", code="ENCRYPTION_ERROR")
             if not AESGCM:
                 raise ImportError(
                     "The 'cryptography' package is required to decrypt E2EE responses. "
@@ -183,7 +305,6 @@ class WebAgentProxyClient:
             tag_bytes = base64.b64decode(response_data["tag"])
             data_bytes = base64.b64decode(response_data["data"])
 
-            # Combine GCM payload
             full_ciphertext = data_bytes + tag_bytes
             decrypted_bytes = aesgcm.decrypt(iv_bytes, full_ciphertext, None)
 
@@ -204,6 +325,7 @@ class WebAgentProxyClient:
         persist_profile: Optional[bool] = None,
         failover_retries: Optional[int] = None,
         idempotent: Optional[bool] = None,
+        max_retries: Optional[int] = None,
     ) -> str:
         """Helper method to scrape the raw HTML of a web page."""
         res = self.request(
@@ -218,6 +340,7 @@ class WebAgentProxyClient:
             persist_profile=persist_profile,
             failover_retries=failover_retries,
             idempotent=idempotent,
+            max_retries=max_retries,
         )
         return res.content or ""
 
@@ -233,6 +356,7 @@ class WebAgentProxyClient:
         persist_profile: Optional[bool] = None,
         failover_retries: Optional[int] = None,
         idempotent: Optional[bool] = None,
+        max_retries: Optional[int] = None,
     ) -> str:
         """Helper method to capture a screenshot of a web page (returns base64 data URI)."""
         res = self.request(
@@ -247,6 +371,7 @@ class WebAgentProxyClient:
             persist_profile=persist_profile,
             failover_retries=failover_retries,
             idempotent=idempotent,
+            max_retries=max_retries,
         )
         return res.screenshot or ""
 
@@ -262,6 +387,7 @@ class WebAgentProxyClient:
         persist_profile: Optional[bool] = None,
         failover_retries: Optional[int] = None,
         idempotent: Optional[bool] = None,
+        max_retries: Optional[int] = None,
     ) -> str:
         """Helper method to extract page content as markdown."""
         res = self.request(
@@ -276,6 +402,7 @@ class WebAgentProxyClient:
             persist_profile=persist_profile,
             failover_retries=failover_retries,
             idempotent=idempotent,
+            max_retries=max_retries,
         )
         return res.content or ""
 
@@ -288,21 +415,9 @@ class WebAgentProxyClient:
         session_key: Optional[str] = None,
         failover_retries: Optional[int] = None,
         idempotent: Optional[bool] = None,
+        max_retries: Optional[int] = None,
     ) -> Dict[str, Any]:
-        """Execute a multi-step browser interaction.
-
-        Args:
-            steps: List of step dicts (type, url, selector, value, key, ms, urlGlob).
-            profile_id: Named profile for persistent browser context.
-            persist_profile: Save storage state after request.
-            result: Optional extraction after steps (type: "scrape"/"screenshot"/"markdown"/"none").
-            session_key: Sticky session routing key.
-            failover_retries: Max failover retries.
-            idempotent: Mark request as idempotent for failover.
-
-        Returns:
-            Dict with status, finalUrl, content, error fields.
-        """
+        """Execute a multi-step browser interaction."""
         res = self.request(
             url="",
             action="interact",
@@ -313,6 +428,7 @@ class WebAgentProxyClient:
             session_key=session_key,
             failover_retries=failover_retries,
             idempotent=idempotent,
+            max_retries=max_retries,
         )
 
         return getattr(res, 'interact_result', {})

@@ -1,17 +1,20 @@
 {
   "name": "web-agent-proxy-sdk-monorepo",
-  "version": "1.0.0",
+  "version": "1.1.0",
   "private": true,
   "description": "Monorepo for Web Agent Proxy SDK, Bridge Server, Dashboard, and Simulator",
+  "type": "module",
   "workspaces": [
     "packages/*",
     "examples/js-agent"
   ],
   "scripts": {
+    "start:all": "node scripts/dev-launcher.js",
     "dev:server": "npm run dev --workspace=@web-agent-proxy/bridge-server",
     "dev:simulator": "npm run dev --workspace=@web-agent-proxy/simulator",
+    "dev:dashboard": "npm run dev --workspace=dashboard",
     "build": "npm run build --workspace=@web-agent-proxy/sdk-js && npm run build --workspaces --if-present",
-    "test": "npm test --workspaces --if-present",
+    "test": "npm test --workspaces --if-present && node --test scripts/__tests__/*.test.js",
     "demo:up": "docker compose up --build -d",
     "demo:down": "docker compose down",
     "demo:logs": "docker compose logs -f",

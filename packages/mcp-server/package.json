@@ -1,6 +1,6 @@
 {
   "name": "@web-agent-proxy/mcp-server",
-  "version": "1.0.0",
+  "version": "1.1.0",
   "description": "Model Context Protocol (MCP) server for Web Agent Proxy",
   "main": "dist/index.js",
   "types": "dist/index.d.ts",
@@ -9,17 +9,18 @@
     "dist/"
   ],
   "bin": {
-    "web-agent-proxy-mcp": "./dist/index.js"
+    "web-agent-proxy-mcp": "dist/index.js"
   },
   "scripts": {
+    "dev": "tsx watch src/index.ts",
     "build": "tsc",
     "test": "npm run build && node --test test/**/*.test.mjs",
     "start": "node dist/index.js",
     "prepublishOnly": "npm run build"
   },
   "dependencies": {
-    "@modelcontextprotocol/sdk": "^1.29.0",
-    "@web-agent-proxy/sdk-js": "^1.0.0",
+    "@modelcontextprotocol/sdk": "^1.6.0",
+    "@web-agent-proxy/sdk-js": "^1.1.0",
     "zod": "^4.4.3"
   },
   "devDependencies": {

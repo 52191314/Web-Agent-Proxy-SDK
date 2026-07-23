@@ -17,7 +17,7 @@ const defaultClient = new WebAgentProxyClient({
 export function createMcpServer(client: WebAgentProxyClient = defaultClient): McpServer {
   const server = new McpServer({
     name: "web-agent-proxy-mcp",
-    version: "1.0.0",
+    version: "1.1.0",
   });
 
   server.registerTool(

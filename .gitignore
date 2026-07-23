@@ -57,3 +57,23 @@ var/
 
 # npm packed artifacts
 *.tgz
+
+# Generated build files in src directories
+src/**/*.js
+src/**/*.js.map
+src/**/*.d.ts
+src/**/*.d.ts.map
+packages/**/src/**/*.js
+packages/**/src/**/*.js.map
+packages/**/src/**/*.d.ts
+packages/**/src/**/*.d.ts.map
+packages/**/vite.config.js
+packages/**/vite.config.js.map
+packages/**/vite.config.d.ts
+packages/**/vite.config.d.ts.map
+
+
+# Scratch & temporary
+scratch/
+{}
+

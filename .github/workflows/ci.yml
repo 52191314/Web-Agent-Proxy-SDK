@@ -7,9 +7,13 @@ on:
     branches: [ main ]
   workflow_dispatch:
 
+permissions: {}
+
 jobs:
   build-and-test:
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
 
     steps:
       - name: Checkout
@@ -30,6 +34,9 @@ jobs:
 
       - name: Run tests
         run: npm test
+
+      - name: Verify package version synchronization
+        run: node scripts/prepare-release.js --check
 
       - name: Check Python package syntax
         run: python -m compileall packages/sdk-python

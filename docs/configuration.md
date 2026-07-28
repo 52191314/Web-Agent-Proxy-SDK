@@ -108,7 +108,7 @@ WAP_SESSION_STICKY_TTL_MS=1800000
 WAP_CORS_ORIGINS=http://localhost:5173,http://localhost:8080
 
 # Browser Runner Configuration
-BRIDGE_WS_URL=ws://localhost:8080/ws/runner
+BRIDGE_WS_URL=ws://localhost:8080/ws
 HEADLESS=true
 VIEWPORT=1920x1080
 BINARY_SCREENSHOTS=true
@@ -124,7 +124,7 @@ ROTATION_POLICY=round-robin
 WAP_FAILOVER_RETRIES=1
 
 # Browser Runner Configuration
-BRIDGE_WS_URL=ws://localhost:8080/ws/runner
+BRIDGE_WS_URL=ws://localhost:8080/ws
 HEADLESS=true
 VIEWPORT=1280x800
 BINARY_SCREENSHOTS=true

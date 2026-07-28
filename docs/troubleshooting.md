@@ -75,7 +75,7 @@ curl -i http://localhost:8080/api/browsers
   2. Connected runners have tripped their circuit breakers due to consecutive execution failures (`WAP_RUNNER_FAILURE_THRESHOLD`).
 - **Resolution Steps**:
   1. Start a browser runner by running `npm run dev:simulator` in a separate terminal window.
-  2. Inspect runner terminal output to confirm it successfully established an outbound WebSocket connection to `ws://localhost:8080/ws/runner`.
+  2. Inspect runner terminal output to confirm it successfully established an outbound WebSocket connection to `ws://localhost:8080/ws`.
   3. Open the web dashboard at `http://localhost:8080` to inspect runner status pills and circuit breaker cooldown trip timers.
 
 ---
@@ -155,7 +155,7 @@ To run the Bridge Server on an alternative port (e.g., `8081`):
 PORT=8081 npm run dev:server
 ```
 
-When updating the bridge port, ensure browser runner and SDK clients update their connection URLs accordingly (`ws://localhost:8081/ws/runner` and `http://localhost:8081`).
+When updating the bridge port, ensure browser runner and SDK clients update their connection URLs accordingly (`ws://localhost:8081/ws` and `http://localhost:8081`).
 
 ---
 

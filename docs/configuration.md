@@ -31,8 +31,10 @@ The Simulator runner client is configured via environment variables passed when 
 
 | Environment Variable | Default Value | Data Type | Description |
 | --- | --- | --- | --- |
-| `BRIDGE_WS_URL` | `"ws://localhost:8080/ws/runner"` | `string` | Outbound WebSocket URL of the bridge server runner gateway |
+| `BRIDGE_WS_URL` | `"ws://localhost:8080/ws"` | `string` | Outbound WebSocket URL of the bridge server runner gateway |
+| `SIMULATOR_ID` | `"sim_desktop_<random>"` | `string` | Stable runner id reported to the bridge. Defaults to a random per-process id, so set it explicitly when you need a runner to keep its identity across restarts |
 | `WAP_API_KEY` | `""` (unset) | `string` | API key matching bridge `WAP_API_KEY` for WebSocket upgrade auth |
+| `ENCRYPTION_KEY` | `""` (unset) | `string` | **Required for E2EE.** The shared passphrase the runner uses to decrypt requests and encrypt responses. Must match the SDK's `encryptionKey` / `encryption_key` exactly, or the runner rejects encrypted requests with `Decryption failed: ENCRYPTION_KEY not configured on simulator` |
 | `RUNNER_NAME` | `"Playwright Simulator"` | `string` | Human-readable identifier reported in bridge runner registry |
 | `RUNNER_PLATFORM` | `"desktop"` | `string` | Platform classification tag (`"desktop"` or `"mobile"`) |
 | `HEADLESS` | `"true"` | `boolean` | Run Chromium in headless background mode (`"true"`) or headed UI mode (`"false"`) |
@@ -43,6 +45,19 @@ The Simulator runner client is configured via environment variables passed when 
 | `TIMEZONE_ID` | `"America/New_York"` | `string` | Browser context timezone ID override |
 | `BINARY_SCREENSHOTS` | `"true"` | `boolean` | Use binary WebSocket frames for streaming PNG screenshot bytes |
 | `WAP_PROFILES_DIR` | `"./.wap-profiles"` | `string` | Path to directory where persistent profile JSON storage states are saved |
+| `FULL_PAGE_SCREENSHOT` | `"true"` | `boolean` | Capture the full scrollable page. Set to `"false"` to capture only the viewport |
+| `PLAYWRIGHT_CHANNEL` | `""` (unset) | `string` | Chromium channel passed to Playwright launch (e.g. `"chrome"`, `"msedge"`) |
+| `PLAYWRIGHT_ARGS` | `""` (unset) | `string` | Space-separated extra Chromium launch flags forwarded to Playwright |
+
+---
+
+## MCP Server Configuration (`packages/mcp-server`)
+
+| Environment Variable | Default Value | Data Type | Description |
+| --- | --- | --- | --- |
+| `WAP_BRIDGE_URL` | `"http://localhost:8080"` | `string` | Bridge server the MCP tools route through |
+| `WAP_API_KEY` | `""` (unset) | `string` | Bearer API key forwarded to the bridge |
+| `WAP_ENCRYPTION_KEY` | `""` (unset) | `string` | Default E2EE passphrase applied to MCP tool requests |
 
 ---
 
@@ -93,7 +108,7 @@ WAP_SESSION_STICKY_TTL_MS=1800000
 WAP_CORS_ORIGINS=http://localhost:5173,http://localhost:8080
 
 # Browser Runner Configuration
-BRIDGE_WS_URL=ws://localhost:8080/ws/runner
+BRIDGE_WS_URL=ws://localhost:8080/ws
 HEADLESS=true
 VIEWPORT=1920x1080
 BINARY_SCREENSHOTS=true
@@ -109,7 +124,7 @@ ROTATION_POLICY=round-robin
 WAP_FAILOVER_RETRIES=1
 
 # Browser Runner Configuration
-BRIDGE_WS_URL=ws://localhost:8080/ws/runner
+BRIDGE_WS_URL=ws://localhost:8080/ws
 HEADLESS=true
 VIEWPORT=1280x800
 BINARY_SCREENSHOTS=true

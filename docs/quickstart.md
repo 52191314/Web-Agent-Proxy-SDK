@@ -93,6 +93,18 @@ Install the package in your project:
 npm install @web-agent-proxy/sdk-js
 ```
 
+> **⚠️ Version notice.** The latest release on npm is **`1.0.0`**, while this repository is at **`1.1.0`**. The published `1.0.0` package exposes only `scrape()` and `captureScreenshot()` — it does **not** include the structured error classes (`BridgeConnectionError`, `RunnerOfflineError`, `RequestTimeoutError`, `WAPError`), `scrapeMarkdown()`, `interact()`, or the LangChain adapters.
+>
+> The example below requires **1.1.0**. Until `1.1.0` is published, install the SDK from source instead:
+>
+> ```bash
+> git clone https://github.com/52191314/Web-Agent-Proxy-SDK.git
+> cd Web-Agent-Proxy-SDK && npm install && npm run build
+> npm install /path/to/Web-Agent-Proxy-SDK/packages/sdk-js
+> ```
+>
+> See the [JS SDK Reference](./sdk-js.md) for the per-version API availability table.
+
 Create `test-agent.ts`:
 
 ```typescript
@@ -150,6 +162,18 @@ Install the Python SDK from PyPI or checkout:
 pip install web-agent-proxy
 # Or editable mode: pip install -e packages/sdk-python
 ```
+
+> **⚠️ Version notice.** The latest release on PyPI is **`1.0.0`**, while this repository is at **`1.1.0`**. The published `1.0.0` package exports only `WebAgentProxyClient` and `ProxyResponse` — it does **not** export the error classes (`WAPError`, `BridgeConnectionError`, `RunnerOfflineError`, `RequestTimeoutError`), and its constructor accepts no `max_retries` / `retry_delay` arguments. `scrape_markdown()` and `interact()` are also absent.
+>
+> The example below requires **1.1.0**. Until `1.1.0` is published, use the editable install from a repository checkout:
+>
+> ```bash
+> git clone https://github.com/52191314/Web-Agent-Proxy-SDK.git
+> cd Web-Agent-Proxy-SDK
+> pip install -e packages/sdk-python
+> ```
+>
+> See the [Python SDK Reference](./sdk-python.md) for the per-version API availability table.
 
 Create `test_agent.py`:
 

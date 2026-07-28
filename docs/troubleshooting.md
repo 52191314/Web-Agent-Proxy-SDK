@@ -75,7 +75,7 @@ curl -i http://localhost:8080/api/browsers
   2. Connected runners have tripped their circuit breakers due to consecutive execution failures (`WAP_RUNNER_FAILURE_THRESHOLD`).
 - **Resolution Steps**:
   1. Start a browser runner by running `npm run dev:simulator` in a separate terminal window.
-  2. Inspect runner terminal output to confirm it successfully established an outbound WebSocket connection to `ws://localhost:8080/ws/runner`.
+  2. Inspect runner terminal output to confirm it successfully established an outbound WebSocket connection to `ws://localhost:8080/ws`.
   3. Open the web dashboard at `http://localhost:8080` to inspect runner status pills and circuit breaker cooldown trip timers.
 
 ---
@@ -107,6 +107,18 @@ curl -i http://localhost:8080/api/browsers
      - JS SDK: `new WebAgentProxyClient({ bridgeUrl: "http://localhost:8080", apiKey: "my-secret-key" })`
      - Python SDK: `WebAgentProxyClient(bridge_url="http://localhost:8080", api_key="my-secret-key")`
   2. Check `WAP_API_KEY` setting in the bridge server `.env` configuration.
+
+### 5. `WAP_ERROR` (`WAPError`)
+
+- **Error Code**: `WAP_ERROR`
+- **Symptom**: An error surfaces with the generic code `WAP_ERROR` rather than one of the four specific codes above.
+- **Meaning**: `WAPError` is the base class every other SDK error extends, and `WAP_ERROR` is its default code. You see it when the bridge returned an error payload that does not map to a known condition.
+- **Resolution Steps**:
+  1. Read `error.troubleshootingAdvice` / `e.troubleshooting_advice` — the bridge's own advice is passed through verbatim.
+  2. Check `error.statusCode` / `e.status_code` for the underlying HTTP status.
+  3. Inspect the bridge server logs for the matching request id.
+
+> **Tip**: catching `WAPError` catches every SDK error, since all four specific classes inherit from it. Catch the specific classes first if you need per-condition handling.
 
 ---
 
@@ -143,7 +155,7 @@ To run the Bridge Server on an alternative port (e.g., `8081`):
 PORT=8081 npm run dev:server
 ```
 
-When updating the bridge port, ensure browser runner and SDK clients update their connection URLs accordingly (`ws://localhost:8081/ws/runner` and `http://localhost:8081`).
+When updating the bridge port, ensure browser runner and SDK clients update their connection URLs accordingly (`ws://localhost:8081/ws` and `http://localhost:8081`).
 
 ---
 
@@ -153,12 +165,12 @@ When updating the bridge port, ensure browser runner and SDK clients update thei
 
 - **Symptom**: Decryption fails with `CipherError: Bad auth tag` or `WAPError: Failed to decrypt payload`.
 - **Cause**: SDK client and Browser Runner are using different passphrase strings.
-- **Fix**: Verify that both client and runner are configured with the **exact same** `encryptionKey` string.
+- **Fix**: Verify that both client and runner are configured with the **exact same** `encryptionKey` string. The runner reads its copy from the `ENCRYPTION_KEY` environment variable; if it is unset, the runner rejects encrypted requests with `Decryption failed: ENCRYPTION_KEY not configured on simulator`.
 
 ### Issue: Missing `cryptography` Package in Python
 
 - **Symptom**: Python SDK raises `ImportError: The 'cryptography' package is required for End-to-End Encryption (E2EE)`.
-- **Fix**: Install optional crypto dependency: `pip install web-agent-proxy[crypto]`.
+- **Fix**: Install `cryptography` directly: `pip install cryptography`. It is already a hard dependency of `web-agent-proxy`, so this error normally means the install was partial or the wrong interpreter/virtualenv is active — confirm with `python -c "import cryptography; print(cryptography.__version__)"`. There is no `[crypto]` extra.
 
 ---
 

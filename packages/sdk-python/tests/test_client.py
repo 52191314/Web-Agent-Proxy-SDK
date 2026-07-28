@@ -1,14 +1,31 @@
 import base64
-import hashlib
 import json
 import os
 import unittest
 from unittest.mock import MagicMock, patch
 
 import requests
+from cryptography.hazmat.primitives import hashes
 from cryptography.hazmat.primitives.ciphers.aead import AESGCM
+from cryptography.hazmat.primitives.kdf.pbkdf2 import PBKDF2HMAC
 
-from web_agent_proxy.client import ProxyResponse, WebAgentProxyClient
+from web_agent_proxy.client import (
+    KDF_NAME,
+    PBKDF2_ITERATIONS,
+    ProxyResponse,
+    WebAgentProxyClient,
+)
+
+
+def _derive(passphrase: str, salt_b64: str, iterations: int) -> bytes:
+    """Independent PBKDF2 derivation, so tests verify the contract not the code."""
+    kdf = PBKDF2HMAC(
+        algorithm=hashes.SHA256(),
+        length=32,
+        salt=base64.b64decode(salt_b64),
+        iterations=iterations,
+    )
+    return kdf.derive(passphrase.encode("utf-8"))
 from web_agent_proxy.errors import (
     AuthenticationError,
     BridgeConnectionError,
@@ -34,6 +51,47 @@ class ClientTests(unittest.TestCase):
         args, kwargs = get.call_args
         self.assertEqual(args[0], "http://bridge.test/api/browsers")
         self.assertEqual(kwargs["headers"]["Authorization"], "Bearer secret")
+
+    def test_derive_key_matches_shared_cross_language_vector(self):
+        """Pinned PBKDF2 vector, asserted identically in the JS SDK's test suite.
+
+        If either implementation drifts, encrypted traffic between the Python and
+        JS SDKs stops decrypting. This catches it here rather than at runtime.
+        """
+        client = WebAgentProxyClient(
+            bridge_url="http://bridge.test", encryption_key="shared-secret"
+        )
+        key = client._derive_key("BwcHBwcHBwcHBwcHBwcHBw==", 1000)
+
+        self.assertEqual(
+            key.hex(),
+            "1511478a7fbc0492495f282dfd79ed7b371d449fe5451017c065999d4d33dcaa",
+        )
+
+    def test_derive_key_is_cached_per_salt_and_iterations(self):
+        client = WebAgentProxyClient(
+            bridge_url="http://bridge.test", encryption_key="shared-secret"
+        )
+        salt = "BwcHBwcHBwcHBwcHBwcHBw=="
+
+        first = client._derive_key(salt, 1000)
+        second = client._derive_key(salt, 1000)
+        self.assertIs(first, second)
+
+        other = client._derive_key("AQEBAQEBAQEBAQEBAQEBAQ==", 1000)
+        self.assertNotEqual(first, other)
+
+    def test_kdf_constants_match_envelope_contract(self):
+        self.assertEqual(KDF_NAME, "pbkdf2-sha256")
+        self.assertEqual(PBKDF2_ITERATIONS, 600_000)
+
+    def test_each_client_gets_a_distinct_salt(self):
+        a = WebAgentProxyClient(bridge_url="http://bridge.test", encryption_key="s")
+        b = WebAgentProxyClient(bridge_url="http://bridge.test", encryption_key="s")
+        self.assertNotEqual(a._encryption_salt_b64, b._encryption_salt_b64)
+
+        plain = WebAgentProxyClient(bridge_url="http://bridge.test")
+        self.assertIsNone(plain._encryption_salt_b64)
 
     def test_request_sends_plain_contract(self):
         client = WebAgentProxyClient(bridge_url="http://bridge.test", default_client_id="br-default")
@@ -64,13 +122,18 @@ class ClientTests(unittest.TestCase):
     def test_request_encrypts_payload_and_decrypts_response(self):
         secret = "shared-secret"
         client = WebAgentProxyClient(bridge_url="http://bridge.test", encryption_key=secret)
-        key = hashlib.sha256(secret.encode("utf-8")).digest()
 
         def fake_post(*_args, **kwargs):
             body = kwargs.get("json") or {}
             self.assertTrue(body["encrypted"])
             self.assertEqual(body["url"], "[Encrypted]")
             self.assertNotIn("https://example.com/private", str(body))
+
+            # The client generates its own salt, so derive with what it sent.
+            self.assertEqual(body["kdf"], KDF_NAME)
+            self.assertEqual(body["iterations"], PBKDF2_ITERATIONS)
+            self.assertTrue(body["salt"])
+            key = _derive(secret, body["salt"], body["iterations"])
 
             iv = base64.b64decode(body["iv"])
             tag = base64.b64decode(body["tag"])
@@ -93,6 +156,9 @@ class ClientTests(unittest.TestCase):
             response.status_code = 200
             response.json.return_value = {
                 "encrypted": True,
+                "kdf": body["kdf"],
+                "salt": body["salt"],
+                "iterations": body["iterations"],
                 "iv": base64.b64encode(response_iv).decode("utf-8"),
                 "tag": base64.b64encode(encrypted[-16:]).decode("utf-8"),
                 "data": base64.b64encode(encrypted[:-16]).decode("utf-8"),

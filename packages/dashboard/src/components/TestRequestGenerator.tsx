@@ -1,6 +1,13 @@
 import React, { useState, useEffect, useRef } from "react";
 import type { BrowserRunner } from "./RunnerDiagnostics";
-import { deriveKey, encryptPayload, decryptPayload } from "../utils/crypto";
+import {
+  deriveKey,
+  encryptPayload,
+  decryptPayload,
+  generateSaltBase64,
+  KDF_NAME,
+  PBKDF2_ITERATIONS,
+} from "../utils/crypto";
 
 export interface DiagnosticError {
   code: string;
@@ -130,7 +137,8 @@ export const TestRequestGenerator: React.FC<TestRequestGeneratorProps> = ({
 
       if (passphrase.trim()) {
         // E2EE Flow directly in dashboard
-        const key = await deriveKey(passphrase.trim());
+        const salt = generateSaltBase64();
+        const key = await deriveKey(passphrase.trim(), salt, PBKDF2_ITERATIONS);
         const plaintextPayload = JSON.stringify({
           url: targetUrl.trim(),
           action: requestMode,
@@ -142,6 +150,9 @@ export const TestRequestGenerator: React.FC<TestRequestGeneratorProps> = ({
         const encrypted = await encryptPayload(plaintextPayload, key);
         requestBody.url = "[Encrypted]";
         requestBody.encrypted = true;
+        requestBody.kdf = KDF_NAME;
+        requestBody.salt = salt;
+        requestBody.iterations = PBKDF2_ITERATIONS;
         requestBody.iv = encrypted.iv;
         requestBody.tag = encrypted.tag;
         requestBody.data = encrypted.data;
@@ -193,7 +204,12 @@ export const TestRequestGenerator: React.FC<TestRequestGeneratorProps> = ({
         }
 
         try {
-          const key = await deriveKey(passphrase.trim());
+          // The runner echoes back the salt it derived with, so decrypt with that.
+          const key = await deriveKey(
+            passphrase.trim(),
+            resData.salt,
+            resData.iterations ?? PBKDF2_ITERATIONS
+          );
           const decryptedJson = await decryptPayload(
             resData.data,
             key,

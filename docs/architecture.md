@@ -37,12 +37,13 @@ WAP supports zero-knowledge End-to-End Encryption (E2EE) using **AES-256-GCM** t
 
 ### Cryptographic Scheme
 
-- **Key Derivation**: The string passphrase provided as `encryptionKey` is hashed using SHA-256 to derive a 256-bit symmetric key (`32 bytes`).
+- **Key Derivation**: The passphrase provided as `encryptionKey` is stretched with PBKDF2-HMAC-SHA256 (600,000 iterations, random 16-byte per-client salt) into a 256-bit symmetric key (`32 bytes`). The salt and iteration count travel in the envelope; see the [E2EE Guide](./e2ee-guide.md).
 - **Initialization Vector (IV)**: A cryptographically secure random 96-bit (`12 bytes`) IV is generated for every single request.
 - **Cipher**: AES-256 in Galois/Counter Mode (GCM), producing ciphertext data and a 128-bit (`16 bytes`) authentication tag.
 - **Payload Shape**:
   - Request URL is masked to `"[Encrypted]"`.
   - Encrypted fields (`iv`, `tag`, `data`) are sent as Base64-encoded strings inside JSON payloads.
+  - Derivation parameters (`kdf`, `salt`, `iterations`) travel alongside them in the clear, as PBKDF2 requires and its security model permits.
 
 ### E2EE Request & Response Flow
 

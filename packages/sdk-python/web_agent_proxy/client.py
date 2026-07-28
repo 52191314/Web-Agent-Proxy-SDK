@@ -1,5 +1,4 @@
 import base64
-import hashlib
 import json
 import os
 import time
@@ -16,9 +15,22 @@ from .errors import (
 )
 
 try:
+    from cryptography.hazmat.primitives import hashes
     from cryptography.hazmat.primitives.ciphers.aead import AESGCM
+    from cryptography.hazmat.primitives.kdf.pbkdf2 import PBKDF2HMAC
 except ImportError:
     AESGCM = None
+    PBKDF2HMAC = None
+    hashes = None
+
+#: Identifier written into the envelope so receivers know how the key was derived.
+KDF_NAME = "pbkdf2-sha256"
+
+#: OWASP-recommended iteration count for PBKDF2-HMAC-SHA256.
+PBKDF2_ITERATIONS = 600_000
+
+#: Salt length in bytes.
+SALT_BYTES = 16
 
 
 class ProxyResponse:
@@ -62,6 +74,44 @@ class WebAgentProxyClient:
         self.default_session_key = default_session_key
         self.max_retries = max_retries
         self.retry_delay = retry_delay
+
+        # Random per-client salt, sent with every encrypted request.
+        self._encryption_salt_b64 = (
+            base64.b64encode(os.urandom(SALT_BYTES)).decode("utf-8")
+            if encryption_key
+            else None
+        )
+        # Cached PBKDF2 results, keyed by (salt_b64, iterations).
+        self._derived_key_cache: Dict[tuple, bytes] = {}
+
+    def _derive_key(self, salt_b64: str, iterations: int) -> bytes:
+        """Derives the AES key via PBKDF2-HMAC-SHA256, caching by salt and iterations.
+
+        PBKDF2 at 600k iterations is deliberately slow, so this must not run per
+        request. Must match the derivation in the JS SDK, simulator, and dashboard.
+        """
+        if PBKDF2HMAC is None:
+            raise ImportError(
+                "The 'cryptography' package is required for E2EE support. "
+                "Please install it using 'pip install cryptography'."
+            )
+        if not salt_b64:
+            raise WAPError("Key derivation requires a salt.", code="ENCRYPTION_ERROR")
+
+        cache_key = (salt_b64, iterations)
+        cached = self._derived_key_cache.get(cache_key)
+        if cached is not None:
+            return cached
+
+        kdf = PBKDF2HMAC(
+            algorithm=hashes.SHA256(),
+            length=32,
+            salt=base64.b64decode(salt_b64),
+            iterations=iterations,
+        )
+        derived = kdf.derive(self.encryption_key.encode("utf-8"))
+        self._derived_key_cache[cache_key] = derived
+        return derived
 
     def _get_auth_headers(self) -> Dict[str, str]:
         headers = {"Content-Type": "application/json"}
@@ -234,7 +284,7 @@ class WebAgentProxyClient:
                     "Please install it using 'pip install cryptography'."
                 )
 
-            key_bytes = hashlib.sha256(self.encryption_key.encode("utf-8")).digest()
+            key_bytes = self._derive_key(self._encryption_salt_b64, PBKDF2_ITERATIONS)
             aesgcm = AESGCM(key_bytes)
             iv = os.urandom(12)
 
@@ -261,6 +311,9 @@ class WebAgentProxyClient:
 
             payload["url"] = "[Encrypted]"
             payload["encrypted"] = True
+            payload["kdf"] = KDF_NAME
+            payload["salt"] = self._encryption_salt_b64
+            payload["iterations"] = PBKDF2_ITERATIONS
             payload["iv"] = base64.b64encode(iv).decode("utf-8")
             payload["tag"] = base64.b64encode(tag_bytes).decode("utf-8")
             payload["data"] = base64.b64encode(data_bytes).decode("utf-8")
@@ -298,7 +351,12 @@ class WebAgentProxyClient:
                     "Please install it using 'pip install cryptography'."
                 )
 
-            key_bytes = hashlib.sha256(self.encryption_key.encode("utf-8")).digest()
+            # The runner echoes the salt it derived with, normally the one we sent,
+            # so the cached key applies. Derive fresh only if it differs.
+            key_bytes = self._derive_key(
+                response_data.get("salt") or self._encryption_salt_b64,
+                response_data.get("iterations") or PBKDF2_ITERATIONS,
+            )
             aesgcm = AESGCM(key_bytes)
 
             iv_bytes = base64.b64decode(response_data["iv"])

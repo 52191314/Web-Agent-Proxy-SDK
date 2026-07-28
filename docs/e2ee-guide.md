@@ -22,10 +22,16 @@ WAP implements standard **AES-256-GCM** (Galois/Counter Mode) encryption across 
 
 ### 1. Key Derivation Function (KDF)
 - **Input**: User-provided passphrase string (`encryptionKey` / `encryption_key`).
-- **Algorithm**: SHA-256 single-pass digest.
+- **Algorithm**: PBKDF2-HMAC-SHA256.
+- **Salt**: 128-bit (`16 bytes`) cryptographically random, generated once per client and sent in the envelope.
+- **Iterations**: 600,000 (the OWASP recommendation for PBKDF2-HMAC-SHA256).
 - **Output**: 256-bit (`32 bytes`) symmetric key.
 
-> **⚠️ Known limitation.** This is a plain unsalted digest, not a password-hardening KDF. There is no salt and no iteration count, so a weak passphrase is cheap to attack offline, and the same passphrase always derives the same key for every user. **Use a high-entropy, randomly generated passphrase** — treat `encryptionKey` as a 256-bit secret, not as a human-memorable password. Hardening this to a salted PBKDF2/scrypt/Argon2 derivation is a wire-format-breaking change and is tracked separately.
+Every component derives identically — the JS SDK and simulator via Node's `pbkdf2Sync`, the Python SDK via `cryptography`'s `PBKDF2HMAC`, and the dashboard via `crypto.subtle.deriveKey`. A pinned test vector is asserted in both the JS and Python test suites so the implementations cannot silently drift apart.
+
+**Why the salt is per client rather than per message.** A salt is not a nonce; its job is to stop one precomputed table from attacking every user. Per-message uniqueness comes from the IV, which is fresh for every request and response. Deriving once per client and reusing the result keeps the 600,000-iteration cost to a single hit at client construction instead of on every request — the runner caches by salt for the same reason, and echoes the requester's salt back on the response so the client can decrypt with the key it already holds.
+
+> **Note on passphrase strength.** PBKDF2 at 600k iterations makes offline guessing expensive, but it does not make a bad passphrase safe. A short or predictable passphrase is still the weakest link. Generate one randomly — `openssl rand -hex 32` — and treat it as a secret, not as something to memorise.
 
 ### 2. Initialization Vector (IV)
 - **Size**: 96 bits (`12 bytes`).
@@ -45,6 +51,9 @@ When E2EE is active, the HTTP `POST /api/request` payload sent to the Bridge Ser
 {
   "url": "[Encrypted]",
   "encrypted": true,
+  "kdf": "pbkdf2-sha256",
+  "salt": "BwcHBwcHBwcHBwcHBwcHBw==",
+  "iterations": 600000,
   "iv": "dGVzdC1pdi0xMjM0NTY3OA==",
   "tag": "YXV0aC10YWctMTIzNDU2Nzg=",
   "data": "ZW5jcnlwdGVkLXBheWxvYWQtZGF0YS1zdHJpbmc=",
@@ -54,9 +63,14 @@ When E2EE is active, the HTTP `POST /api/request` payload sent to the Bridge Ser
 
 - **`url`**: Masked to `"[Encrypted]"` so intermediate server logs do not leak sensitive URLs.
 - **`encrypted`**: Boolean flag set to `true`.
+- **`kdf`**: Key derivation identifier. Currently only `"pbkdf2-sha256"` is accepted; the bridge rejects anything else.
+- **`salt`**: Base64-encoded 16-byte derivation salt.
+- **`iterations`**: PBKDF2 iteration count used to derive the key.
 - **`iv`**: Base64-encoded 12-byte IV string.
 - **`tag`**: Base64-encoded 16-byte GCM authentication tag string.
 - **`data`**: Base64-encoded ciphertext payload string containing serialized JSON (`url`, `method`, `headers`, `cookies`, `action`, `steps`).
+
+The `kdf`, `salt`, and `iterations` fields are **not secret** — they are derivation parameters, and carrying them in the clear is standard for PBKDF2. They are also required: the bridge rejects an encrypted request that omits any of them, and the runner refuses to decrypt one whose `kdf` it does not recognise. Responses echo the same three fields back.
 
 ---
 

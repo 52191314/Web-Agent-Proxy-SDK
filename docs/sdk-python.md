@@ -53,6 +53,8 @@ proxy = WebAgentProxyClient(
 | `bridge_url` | `str` | `"http://localhost:8080"` | Bridge server base URL. A trailing slash is stripped. |
 | `default_client_id` | `str \| None` | `None` | Pin requests to a specific browser runner by id. |
 | `encryption_key` | `str \| None` | `None` | Passphrase enabling zero-knowledge AES-256-GCM E2EE. See the [E2EE Guide](./e2ee-guide.md). |
+
+> **Reuse your client when using E2EE.** Setting `encryption_key` makes the constructor generate a salt, and the first request derives the key with PBKDF2 at 600,000 iterations — deliberately expensive, and cached for the client's lifetime. Constructing a fresh client per request would pay that cost every time. Build one client and reuse it.
 | `api_key` | `str \| None` | `None` | Sent as `Authorization: Bearer <api_key>`. |
 | `default_session_key` | `str \| None` | `None` | Default sticky-session key, routing requests to the same runner. |
 | `max_retries` | `int` | `0` | Self-healing retry attempts for retriable network errors. *(1.1.0)* |

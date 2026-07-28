@@ -1,7 +1,13 @@
 import crypto from "crypto";
 import { chromium, Browser } from "playwright";
 import WebSocket from "ws";
-import { deriveKey, encryptPayload, decryptPayload } from "./crypto-helper.js";
+import {
+  deriveKeyCached,
+  encryptPayload,
+  decryptPayload,
+  KDF_NAME,
+  PBKDF2_ITERATIONS,
+} from "./crypto-helper.js";
 import {
   createBinaryFrame,
   getContextOptions,
@@ -118,7 +124,17 @@ function connectToBridge() {
         const { requestId } = message;
         
         try {
-          const { payload, encrypted, iv, tag, data: encryptedData, transport = {} } = message;
+          const {
+            payload,
+            encrypted,
+            iv,
+            tag,
+            data: encryptedData,
+            kdf,
+            salt,
+            iterations,
+            transport = {},
+          } = message;
           let finalPayload = payload;
 
           if (encrypted) {
@@ -126,7 +142,16 @@ function connectToBridge() {
             if (!ENCRYPTION_KEY) {
               throw new Error("Decryption failed: ENCRYPTION_KEY not configured on simulator");
             }
-            const key = deriveKey(ENCRYPTION_KEY);
+            if (kdf !== KDF_NAME) {
+              throw new Error(
+                `Decryption failed: unsupported key derivation "${kdf ?? "none"}". ` +
+                  `This runner requires "${KDF_NAME}" — upgrade the SDK sending this request.`
+              );
+            }
+            if (!salt) {
+              throw new Error("Decryption failed: encrypted request is missing its key derivation salt");
+            }
+            const key = deriveKeyCached(ENCRYPTION_KEY, salt, iterations);
             const decryptedJson = decryptPayload(encryptedData, key, iv, tag);
             finalPayload = JSON.parse(decryptedJson);
           }
@@ -324,7 +349,9 @@ function connectToBridge() {
           if (binaryScreenshot) {
             sendBinaryScreenshotResponse(ws, requestId, resultPayload, binaryScreenshot);
           } else if (encrypted && ENCRYPTION_KEY) {
-            const key = deriveKey(ENCRYPTION_KEY);
+            // Reuse the requester's salt so the client can decrypt with the key it
+            // already derived, instead of paying PBKDF2 again per response.
+            const key = deriveKeyCached(ENCRYPTION_KEY, salt, iterations);
             const encryptedResponse = encryptPayload(JSON.stringify(resultPayload), key);
             ws.send(
               JSON.stringify({
@@ -332,6 +359,9 @@ function connectToBridge() {
                 requestId,
                 payload: {
                   encrypted: true,
+                  kdf: KDF_NAME,
+                  salt,
+                  iterations: iterations ?? PBKDF2_ITERATIONS,
                   iv: encryptedResponse.iv,
                   tag: encryptedResponse.tag,
                   data: encryptedResponse.data,

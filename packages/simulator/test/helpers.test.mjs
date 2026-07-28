@@ -6,7 +6,13 @@ import {
   parseViewport,
   readPositiveIntegerEnv,
 } from "../dist/helpers.js";
-import { decryptPayload, deriveKey, encryptPayload } from "../dist/crypto-helper.js";
+import {
+  clearDerivedKeyCache,
+  decryptPayload,
+  deriveKey,
+  deriveKeyCached,
+  encryptPayload,
+} from "../dist/crypto-helper.js";
 
 test("parseViewport accepts WxH and rejects invalid values", () => {
   assert.deepEqual(parseViewport("1024x768", { width: 1, height: 1 }), {
@@ -68,8 +74,11 @@ test("readPositiveIntegerEnv falls back for invalid values", () => {
   }
 });
 
+const TEST_ITERATIONS = 1000;
+const TEST_SALT_B64 = Buffer.alloc(16, 7).toString("base64");
+
 test("simulator crypto helpers round-trip and reject tampering", () => {
-  const key = deriveKey("sim-secret");
+  const key = deriveKey("sim-secret", TEST_SALT_B64, TEST_ITERATIONS);
   const encrypted = encryptPayload(JSON.stringify({ url: "https://example.com" }), key);
   const decrypted = decryptPayload(encrypted.data, key, encrypted.iv, encrypted.tag);
   assert.equal(JSON.parse(decrypted).url, "https://example.com");
@@ -77,4 +86,36 @@ test("simulator crypto helpers round-trip and reject tampering", () => {
   assert.throws(() => {
     decryptPayload(`${encrypted.data.slice(0, -2)}AA`, key, encrypted.iv, encrypted.tag);
   }, Error);
+});
+
+test("deriveKeyCached returns a cached key for the same salt and iterations", () => {
+  clearDerivedKeyCache();
+
+  const first = deriveKeyCached("sim-secret", TEST_SALT_B64, TEST_ITERATIONS);
+  const second = deriveKeyCached("sim-secret", TEST_SALT_B64, TEST_ITERATIONS);
+
+  // Same buffer instance proves the cache was hit rather than re-derived.
+  assert.equal(first, second);
+  assert.deepEqual(first, deriveKey("sim-secret", TEST_SALT_B64, TEST_ITERATIONS));
+});
+
+test("deriveKeyCached derives separately per salt", () => {
+  clearDerivedKeyCache();
+
+  const otherSalt = Buffer.alloc(16, 9).toString("base64");
+  const a = deriveKeyCached("sim-secret", TEST_SALT_B64, TEST_ITERATIONS);
+  const b = deriveKeyCached("sim-secret", otherSalt, TEST_ITERATIONS);
+
+  assert.notDeepEqual(a, b);
+});
+
+test("simulator derivation matches the SDK for the same inputs", async () => {
+  // Cross-component agreement is the property that keeps E2EE working end to end;
+  // if these ever diverge, encrypted traffic silently fails to decrypt.
+  const sdk = await import("../../sdk-js/dist/crypto-helper.js");
+
+  assert.deepEqual(
+    deriveKey("shared-secret", TEST_SALT_B64, TEST_ITERATIONS),
+    sdk.deriveKey("shared-secret", TEST_SALT_B64, TEST_ITERATIONS)
+  );
 });

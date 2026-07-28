@@ -577,6 +577,9 @@ async function executeBrowserAttempt(options: {
   steps?: unknown[];
   result?: { type: string };
   encrypted: boolean;
+  kdf?: string;
+  salt?: string;
+  iterations?: number;
   iv?: string;
   tag?: string;
   data?: string;
@@ -643,6 +646,9 @@ async function executeBrowserAttempt(options: {
           type: "REQUEST",
           requestId: attemptId,
           encrypted: options.encrypted,
+          kdf: options.kdf,
+          salt: options.salt,
+          iterations: options.iterations,
           iv: options.iv,
           tag: options.tag,
           data: options.data,
@@ -786,6 +792,9 @@ app.post("/api/request", apiKeyMiddleware, requestRateLimiter, async (req, res) 
     steps,
     result: interactResult,
     encrypted = false,
+    kdf,
+    salt,
+    iterations,
     iv,
     tag,
     data,
@@ -821,6 +830,9 @@ app.post("/api/request", apiKeyMiddleware, requestRateLimiter, async (req, res) 
         steps,
         result: interactResult,
         encrypted,
+        kdf,
+        salt,
+        iterations,
         iv,
         tag,
         data,

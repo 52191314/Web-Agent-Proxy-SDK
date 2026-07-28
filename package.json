@@ -18,7 +18,9 @@
     "demo:up": "docker compose up --build -d",
     "demo:down": "docker compose down",
     "demo:logs": "docker compose logs -f",
-    "demo:scrape": "node examples/js-agent/index.js"
+    "demo:scrape": "node examples/js-agent/index.js",
+    "benchmark": "node benchmarks/run-benchmarks.mjs",
+    "version:sync": "node scripts/prepare-release.js"
   },
   "devDependencies": {
     "typescript": "^5.3.3",

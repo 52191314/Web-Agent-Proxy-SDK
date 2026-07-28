@@ -7,6 +7,8 @@ from .errors import (
     AuthenticationError,
 )
 from .llamaindex import get_wap_tools
+from .autogen import register_wap_tools
+from .crewai import get_wap_crewai_tools, WAPCrewAIScrapeTool, WAPCrewAIScreenshotTool
 
 # LangChain adapters are optional (require langchain-core). Import lazily-safe.
 try:
@@ -32,4 +34,9 @@ __all__ = [
     "WAPScreenshotTool",
     "get_wap_langchain_tools",
     "get_wap_tools",
+    "register_wap_tools",
+    "get_wap_crewai_tools",
+    "WAPCrewAIScrapeTool",
+    "WAPCrewAIScreenshotTool",
 ]
+

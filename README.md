@@ -58,13 +58,14 @@ AI agents frequently encounter critical obstacles when accessing the web:
 
 ## 🏗️ Architecture & Component Overview
 
-Web Agent Proxy is organized as an `npm` workspace monorepo comprising five core packages:
+Web Agent Proxy is organized as an `npm` workspace monorepo comprising six packages:
 
 1. **JS / TS SDK ([`packages/sdk-js`](./packages/sdk-js))**: Client library (`@web-agent-proxy/sdk-js`) for Node.js and TypeScript agents. Features built-in AES-256-GCM encryption, structured error codes, self-healing retries, and LangChain integration tools.
 2. **Python SDK ([`packages/sdk-python`](./packages/sdk-python))**: Python client (`web-agent-proxy`) supporting Python AI frameworks (LangChain, LlamaIndex) with AES-256-GCM encryption and custom error exceptions.
 3. **Bridge Server ([`packages/bridge-server`](./packages/bridge-server))**: High-throughput Express + WebSocket orchestration server listening on port `8080`. Manages runner queues, rotation policies, API key authentication, and blind E2EE relaying.
 4. **Browser Runner ([`packages/simulator`](./packages/simulator))**: Playwright Chromium client executing web automation requests inside real browser contexts with session profile persistence (`.wap-profiles`).
 5. **Dashboard UI ([`packages/dashboard`](./packages/dashboard))**: React 19 + Vite web monitoring application. Features real-time runner status indicators, WebSocket latency monitoring, and an interactive **Test Request Generator**.
+6. **MCP Server ([`packages/mcp-server`](./packages/mcp-server))**: Model Context Protocol server (`@web-agent-proxy/mcp-server`) exposing WAP to any MCP-compatible agent host via five tools: `wap_scrape`, `wap_screenshot`, `wap_markdown`, `wap_interact`, and `wap_list_browsers`.
 
 ---
 
@@ -78,6 +79,10 @@ Web Agent Proxy is organized as an `npm` workspace monorepo comprising five core
 ---
 
 ## 📦 Runnable SDK Quickstart Snippets
+
+> **⚠️ Install from source for these snippets.** This repository is at **`1.1.0`**, but the latest packages published to npm and PyPI are still **`1.0.0`**. The `1.0.0` releases ship only `scrape()` / `captureScreenshot()` and do **not** export the structured error classes (`WAPError` and friends), `scrapeMarkdown()` / `scrape_markdown()`, `interact()`, or the framework adapters. The snippets below therefore **require 1.1.0** and will fail against a plain `npm install @web-agent-proxy/sdk-js` or `pip install web-agent-proxy`.
+>
+> Until `1.1.0` is released, install from a repository checkout — see the [Quickstart Guide](./docs/quickstart.md#running-your-first-sdk-request). Per-version API availability is documented in the [JS SDK Reference](./docs/sdk-js.md) and [Python SDK Reference](./docs/sdk-python.md).
 
 ### JavaScript / TypeScript SDK (`@web-agent-proxy/sdk-js`)
 

@@ -43,6 +43,9 @@ export const proxyRequestSchema = z
     steps: z.array(interactStepSchema).min(1).max(MAX_INTERACT_STEPS).optional(),
     result: interactResultSchema.optional(),
     encrypted: z.boolean().optional(),
+    kdf: z.literal("pbkdf2-sha256").optional(),
+    salt: z.string().min(1).max(256).optional(),
+    iterations: z.number().int().min(1).max(10_000_000).optional(),
     iv: z.string().optional(),
     tag: z.string().optional(),
     data: z.string().optional(),
@@ -51,6 +54,23 @@ export const proxyRequestSchema = z
   })
   .superRefine((body, ctx) => {
     if (body.encrypted) {
+      if (!body.kdf) {
+        ctx.addIssue({
+          code: z.ZodIssueCode.custom,
+          message: 'kdf is required when encrypted is true (expected "pbkdf2-sha256")',
+          path: ["kdf"],
+        });
+      }
+      if (!body.salt) {
+        ctx.addIssue({ code: z.ZodIssueCode.custom, message: "salt is required when encrypted is true", path: ["salt"] });
+      }
+      if (body.iterations === undefined) {
+        ctx.addIssue({
+          code: z.ZodIssueCode.custom,
+          message: "iterations is required when encrypted is true",
+          path: ["iterations"],
+        });
+      }
       if (!body.iv) {
         ctx.addIssue({ code: z.ZodIssueCode.custom, message: "iv is required when encrypted is true", path: ["iv"] });
       }

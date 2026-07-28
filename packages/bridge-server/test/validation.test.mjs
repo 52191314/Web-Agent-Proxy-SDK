@@ -43,6 +43,9 @@ test("accepts encrypted payloads without validating the placeholder url shape", 
   const result = validateProxyRequestBody({
     url: "[Encrypted]",
     encrypted: true,
+    kdf: "pbkdf2-sha256",
+    salt: "c2FsdHNhbHRzYWx0c2E=",
+    iterations: 600000,
     iv: "aXYx",
     tag: "dGFn",
     data: "ZGF0YQ==",
@@ -55,6 +58,9 @@ test("rejects encrypted payloads missing crypto fields", () => {
   const result = validateProxyRequestBody({
     url: "[Encrypted]",
     encrypted: true,
+    kdf: "pbkdf2-sha256",
+    salt: "c2FsdHNhbHRzYWx0c2E=",
+    iterations: 600000,
     iv: "aXYx",
   });
 
@@ -62,6 +68,43 @@ test("rejects encrypted payloads missing crypto fields", () => {
   if (!result.success) {
     assert.match(result.error, /tag|data/i);
   }
+});
+
+test("rejects encrypted payloads missing key derivation metadata", () => {
+  for (const omitted of ["kdf", "salt", "iterations"]) {
+    const body = {
+      url: "[Encrypted]",
+      encrypted: true,
+      kdf: "pbkdf2-sha256",
+      salt: "c2FsdHNhbHRzYWx0c2E=",
+      iterations: 600000,
+      iv: "aXYx",
+      tag: "dGFn",
+      data: "ZGF0YQ==",
+    };
+    delete body[omitted];
+
+    const result = validateProxyRequestBody(body);
+    assert.equal(result.success, false, `expected omitting ${omitted} to fail validation`);
+    if (!result.success) {
+      assert.match(result.error, new RegExp(omitted, "i"));
+    }
+  }
+});
+
+test("rejects an unrecognised kdf identifier", () => {
+  const result = validateProxyRequestBody({
+    url: "[Encrypted]",
+    encrypted: true,
+    kdf: "sha256",
+    salt: "c2FsdHNhbHRzYWx0c2E=",
+    iterations: 600000,
+    iv: "aXYx",
+    tag: "dGFn",
+    data: "ZGF0YQ==",
+  });
+
+  assert.equal(result.success, false);
 });
 
 test("rejects invalid action values", () => {

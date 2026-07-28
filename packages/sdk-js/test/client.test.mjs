@@ -1,6 +1,12 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { decryptPayload, deriveKey, encryptPayload } from "../dist/crypto-helper.js";
+import {
+  decryptPayload,
+  deriveKey,
+  encryptPayload,
+  KDF_NAME,
+  PBKDF2_ITERATIONS,
+} from "../dist/crypto-helper.js";
 import {
   WebAgentProxyClient,
   WAPError,
@@ -90,7 +96,6 @@ test("request sends the plain SDK contract", async () => {
 
 test("request encrypts payloads and decrypts encrypted responses", async () => {
   const clearUrl = "https://example.com/private";
-  const key = deriveKey("shared-secret");
 
   globalThis.fetch = async (_input, init = {}) => {
     const bodyText = init.body;
@@ -100,6 +105,12 @@ test("request encrypts payloads and decrypts encrypted responses", async () => {
     assert.equal(body.url, "[Encrypted]");
     assert.equal(body.encrypted, true);
     assert.equal(bodyText.includes(clearUrl), false);
+
+    // The client generates its own salt, so derive with what it actually sent.
+    assert.equal(body.kdf, KDF_NAME);
+    assert.equal(body.iterations, PBKDF2_ITERATIONS);
+    assert.ok(body.salt, "encrypted request must carry a salt");
+    const key = deriveKey("shared-secret", body.salt, body.iterations);
 
     const decryptedRequest = JSON.parse(decryptPayload(body.data, key, body.iv, body.tag));
     assert.deepEqual(decryptedRequest, {
@@ -124,6 +135,9 @@ test("request encrypts payloads and decrypts encrypted responses", async () => {
       statusText: "OK",
       json: async () => ({
         encrypted: true,
+        kdf: body.kdf,
+        salt: body.salt,
+        iterations: body.iterations,
         ...encryptedResponse,
       }),
     };
@@ -146,7 +160,6 @@ test("request encrypts payloads and decrypts encrypted responses", async () => {
 
 test("request can send failover retry metadata outside the encrypted payload", async () => {
   const clearUrl = "https://example.com/private";
-  const key = deriveKey("shared-secret");
 
   globalThis.fetch = async (_input, init = {}) => {
     const bodyText = init.body;
@@ -155,6 +168,10 @@ test("request can send failover retry metadata outside the encrypted payload", a
     assert.equal(body.failoverRetries, 2);
     assert.equal(body.idempotent, true);
     assert.equal(bodyText.includes(clearUrl), false);
+
+    // Key derivation metadata travels outside the ciphertext, like the retry hints.
+    assert.equal(body.kdf, KDF_NAME);
+    const key = deriveKey("shared-secret", body.salt, body.iterations);
 
     const decryptedRequest = JSON.parse(decryptPayload(body.data, key, body.iv, body.tag));
     assert.equal(decryptedRequest.url, clearUrl);
@@ -173,6 +190,9 @@ test("request can send failover retry metadata outside the encrypted payload", a
       statusText: "OK",
       json: async () => ({
         encrypted: true,
+        kdf: body.kdf,
+        salt: body.salt,
+        iterations: body.iterations,
         ...encryptedResponse,
       }),
     };
@@ -378,8 +398,8 @@ test("exhausts retries and throws BridgeConnectionError on repeated connection f
 
 test("retries preserve E2EE encryption opacity across attempts", async () => {
   const clearUrl = "https://example.com/sensitive";
-  const key = deriveKey("secret-pass");
   let attempts = 0;
+  let firstSalt = null;
 
   globalThis.fetch = async (_input, init = {}) => {
     attempts++;
@@ -388,11 +408,20 @@ test("retries preserve E2EE encryption opacity across attempts", async () => {
     assert.equal(body.url, "[Encrypted]");
     assert.equal(body.encrypted, true);
     assert.equal(init.body.includes(clearUrl), false);
+    assert.ok(body.salt, "every attempt must carry a salt");
+
+    // The salt is stable across retries, so the client derives only once.
+    if (firstSalt === null) {
+      firstSalt = body.salt;
+    } else {
+      assert.equal(body.salt, firstSalt);
+    }
 
     if (attempts === 1) {
       return { ok: false, status: 503, json: async () => ({ error: "Runner offline" }) };
     }
 
+    const key = deriveKey("secret-pass", body.salt, body.iterations);
     const encryptedResponse = encryptPayload(
       JSON.stringify({ status: 200, content: "<html>e2ee success</html>" }),
       key
@@ -400,7 +429,13 @@ test("retries preserve E2EE encryption opacity across attempts", async () => {
 
     return {
       ok: true,
-      json: async () => ({ encrypted: true, ...encryptedResponse }),
+      json: async () => ({
+        encrypted: true,
+        kdf: body.kdf,
+        salt: body.salt,
+        iterations: body.iterations,
+        ...encryptedResponse,
+      }),
     };
   };
 

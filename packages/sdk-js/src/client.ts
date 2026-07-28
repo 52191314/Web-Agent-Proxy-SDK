@@ -1,4 +1,11 @@
-import { deriveKey, encryptPayload, decryptPayload } from "./crypto-helper.js";
+import {
+  deriveKey,
+  encryptPayload,
+  decryptPayload,
+  generateSalt,
+  KDF_NAME,
+  PBKDF2_ITERATIONS,
+} from "./crypto-helper.js";
 import {
   WAPError,
   BridgeConnectionError,
@@ -107,6 +114,10 @@ export class WebAgentProxyClient {
   private apiKey?: string;
   private maxRetries: number;
   private retryDelayMs: number;
+  /** Random per-client salt, sent with every encrypted request. */
+  private encryptionSalt?: Buffer;
+  /** Cached PBKDF2 result, keyed by "<saltBase64>:<iterations>". */
+  private derivedKeyCache = new Map<string, Buffer>();
 
   constructor(options: WebAgentProxyClientOptions = {}) {
     // Default to localhost bridge
@@ -116,6 +127,35 @@ export class WebAgentProxyClient {
     this.apiKey = options.apiKey;
     this.maxRetries = options.maxRetries ?? 0;
     this.retryDelayMs = options.retryDelayMs ?? 200;
+
+    if (this.encryptionKey) {
+      this.encryptionSalt = generateSalt();
+    }
+  }
+
+  /**
+   * Returns the AES key for the given salt and iteration count, deriving it once
+   * and caching the result. PBKDF2 at 600k iterations is deliberately slow, so
+   * this must not run per request.
+   */
+  private getEncryptionKeyMaterial(
+    saltBase64?: string,
+    iterations?: number
+  ): Buffer {
+    if (!this.encryptionKey) {
+      throw new WAPError("No encryptionKey is configured.", "ENCRYPTION_ERROR");
+    }
+
+    const salt = saltBase64 || this.encryptionSalt!.toString("base64");
+    const rounds = iterations ?? PBKDF2_ITERATIONS;
+    const cacheKey = `${salt}:${rounds}`;
+
+    let derived = this.derivedKeyCache.get(cacheKey);
+    if (!derived) {
+      derived = deriveKey(this.encryptionKey, salt, rounds);
+      this.derivedKeyCache.set(cacheKey, derived);
+    }
+    return derived;
   }
 
   private getAuthHeaders(): Record<string, string> {
@@ -281,7 +321,7 @@ export class WebAgentProxyClient {
     }
 
     if (this.encryptionKey) {
-      const key = deriveKey(this.encryptionKey);
+      const key = this.getEncryptionKeyMaterial();
       const plaintextPayload = JSON.stringify({
         url,
         action,
@@ -297,6 +337,9 @@ export class WebAgentProxyClient {
 
       requestBody.url = "[Encrypted]";
       requestBody.encrypted = true;
+      requestBody.kdf = KDF_NAME;
+      requestBody.salt = this.encryptionSalt!.toString("base64");
+      requestBody.iterations = PBKDF2_ITERATIONS;
       requestBody.iv = encrypted.iv;
       requestBody.tag = encrypted.tag;
       requestBody.data = encrypted.data;
@@ -330,7 +373,9 @@ export class WebAgentProxyClient {
       if (!this.encryptionKey) {
         throw new WAPError("Received encrypted response, but no encryptionKey is configured.", "ENCRYPTION_ERROR");
       }
-      const key = deriveKey(this.encryptionKey);
+      // The runner echoes back the salt it derived with, which is normally the one
+      // we sent, so the cached key applies. Derive fresh only if it differs.
+      const key = this.getEncryptionKeyMaterial(responseData.salt, responseData.iterations);
       const decryptedJson = decryptPayload(
         responseData.data,
         key,

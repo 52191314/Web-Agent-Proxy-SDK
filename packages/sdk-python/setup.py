@@ -20,7 +20,15 @@ setup(
     extras_require={
         "langchain": ["langchain-core>=0.1.0"],
         "llamaindex": ["llama-index-core>=0.10.0"],
-        "dev": ["langchain-core>=0.1.0"],
+        "autogen": ["pyautogen>=0.2.0"],
+        "crewai": ["crewai>=0.1.0"],
+        "dev": [
+            "langchain-core>=0.1.0",
+            "llama-index-core>=0.10.0",
+            "pyautogen>=0.2.0",
+            "crewai>=0.1.0",
+            "pytest",
+        ],
     },
     classifiers=[
         "Programming Language :: Python :: 3",

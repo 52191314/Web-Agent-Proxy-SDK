@@ -1,0 +1,69 @@
+name: Automated Release Publishing (npm & PyPI)
+
+on:
+  release:
+    types: [published]
+  workflow_dispatch:
+
+permissions: {}
+
+jobs:
+  publish-npm:
+    name: Publish JS/TS SDK to npm
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - name: Checkout Repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          registry-url: 'https://registry.npmjs.org'
+
+      - name: Install & Build Workspaces
+        run: |
+          npm ci
+          npm run build
+          npm test
+
+      - name: Verify Version Alignment
+        run: node scripts/prepare-release.js --check
+
+      - name: Publish @web-agent-proxy/sdk-js to npm
+        run: npm publish --workspace=@web-agent-proxy/sdk-js --access public
+        env:
+          NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
+
+  publish-pypi:
+    name: Publish Python SDK to PyPI
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - name: Checkout Repository
+        uses: actions/checkout@v4
+
+      - name: Setup Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+
+      - name: Install Build Tools & Dependencies
+        run: |
+          python -m pip install --upgrade pip build twine
+
+      - name: Build Python Package Artifacts
+        run: |
+          cd packages/sdk-python
+          python -m build
+
+      - name: Publish web-agent-proxy to PyPI
+        run: |
+          cd packages/sdk-python
+          twine upload dist/*
+        env:
+          TWINE_USERNAME: __token__
+          TWINE_PASSWORD: ${{ secrets.PYPI_TOKEN }}

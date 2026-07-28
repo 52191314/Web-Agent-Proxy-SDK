@@ -24,7 +24,7 @@ WAP uses GitHub Actions to automate:
 
 1. **Checkout & Environment Setup**: Clones repository, installs Node.js 22 LTS, and installs workspace dependencies (`npm ci`).
 2. **Build & Test Verification**: Executes full monorepo build (`npm run build`) and test suite (`npm test`).
-3. **Documentation Compliance Check**: Runs Python verification logic that scans all markdown files for prohibited box-drawing diagrams (both ASCII `+--`/`|` patterns and Unicode `┌┬┐` characters).
+3. **Documentation Compliance Check**: Runs Python verification logic that scans all markdown files for prohibited box-drawing diagrams — both ASCII pipe-and-dash diagram patterns and Unicode box-drawing characters in the U+2500–U+257F range. (This description deliberately avoids quoting the characters literally, because the check scans every markdown file including this one.)
 4. **Automated PR Comment**: Posts a summary comment on the pull request via GitHub API confirming build, test, and compliance status.
 
 ---

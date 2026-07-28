@@ -25,6 +25,8 @@ WAP implements standard **AES-256-GCM** (Galois/Counter Mode) encryption across 
 - **Algorithm**: SHA-256 single-pass digest.
 - **Output**: 256-bit (`32 bytes`) symmetric key.
 
+> **⚠️ Known limitation.** This is a plain unsalted digest, not a password-hardening KDF. There is no salt and no iteration count, so a weak passphrase is cheap to attack offline, and the same passphrase always derives the same key for every user. **Use a high-entropy, randomly generated passphrase** — treat `encryptionKey` as a 256-bit secret, not as a human-memorable password. Hardening this to a salted PBKDF2/scrypt/Argon2 derivation is a wire-format-breaking change and is tracked separately.
+
 ### 2. Initialization Vector (IV)
 - **Size**: 96 bits (`12 bytes`).
 - **Generation**: Cryptographically secure random bytes (`crypto.getRandomValues()` in Web Crypto API / Node.js `crypto.randomBytes()` / Python `os.urandom(12)`).
@@ -92,10 +94,10 @@ main();
 
 ### 2. Python SDK (`web-agent-proxy`)
 
-To enable E2EE in Python, install `web-agent-proxy[crypto]` and pass `encryption_key`:
+To enable E2EE in Python, pass `encryption_key`. No extra is required — `cryptography` is a hard dependency of the package:
 
 ```bash
-pip install web-agent-proxy[crypto]
+pip install web-agent-proxy
 ```
 
 ```python

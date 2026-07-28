@@ -22,7 +22,7 @@ Web Agent Proxy operates as a consent-based web request routing platform consist
 
 3. **Browser Runner (`packages/simulator`)**:
    - Playwright-based runner executing inside user-controlled browser environments.
-   - Connects to the bridge over WebSocket (`ws://localhost:8080/ws/runner`).
+   - Connects to the bridge over WebSocket (`ws://localhost:8080/ws`), configurable via `BRIDGE_WS_URL`.
    - Executes request actions (`scrape`, `screenshot`, `markdown`, `interact`) within real Playwright Chromium contexts.
    - Manages profile state files (`.wap-profiles/*.json`) for authenticated session persistence.
 
@@ -118,5 +118,5 @@ To protect agents from failing runners, the Bridge Server implements an automate
 To prevent performance bottlenecks caused by Base64 JSON serialization of large PNG screenshot payloads:
 
 1. Runners advertise `capabilities: { binaryScreenshots: true }` during registration.
-2. When a screenshot is captured, the runner transmits a 1-byte binary header followed immediately by raw PNG bytes over a binary WebSocket frame to the bridge.
+2. When a screenshot is captured, the runner transmits a binary WebSocket frame laid out as a **4-byte big-endian `uint32`** holding the request-id length, followed by the **request-id bytes** (UTF-8), followed by the raw PNG chunk. The request id is required so the bridge can correlate the frame with its pending HTTP request.
 3. The bridge buffers the binary frame and streams it cleanly to the HTTP response payload for the SDK client.

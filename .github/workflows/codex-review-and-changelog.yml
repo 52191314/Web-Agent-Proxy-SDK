@@ -1,0 +1,84 @@
+name: Codex Automated PR Review & Triage
+
+on:
+  pull_request:
+    types: [opened, synchronize, reopened]
+  workflow_dispatch:
+
+permissions: {}
+
+jobs:
+  codex-triage:
+    name: Codex PR Review & Monorepo Triage
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      pull-requests: write
+      issues: write
+
+    steps:
+      - name: Checkout Repository
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - name: Install Monorepo Dependencies
+        run: npm ci
+
+      - name: Verify Monorepo Build & Tests
+        run: |
+          npm run build
+          npm test
+
+      - name: Run Documentation Compliance Check
+        id: codex_review
+        run: |
+          echo "Checking documentation for prohibited ASCII box-drawing diagrams..."
+          python -c "
+          import glob, sys
+          box_drawing_chars = ['┌', '┬', '┐', '├', '┼', '┤', '└', '┴', '┘', '─', '│']
+          ascii_box_patterns = ['+--', '|  ', '+==']
+          bad_files = []
+          for path in glob.glob('**/*.md', recursive=True):
+              if 'node_modules' in path:
+                  continue
+              content = open(path, 'r', encoding='utf-8', errors='ignore').read()
+              has_unicode_box = any(ch in content for ch in box_drawing_chars)
+              has_ascii_box = (
+                  any(pat in content for pat in ascii_box_patterns)
+                  and '---' in content
+                  and ('+' in content or '|' in content)
+              )
+              if has_unicode_box or has_ascii_box:
+                  bad_files.append(path)
+          if bad_files:
+              print(f'[FAIL] Prohibited box-drawing diagrams found in: {bad_files}')
+              sys.exit(1)
+          print('[PASS] Documentation compliance verified.')
+          "
+
+      - name: Post Review Summary on PR
+        if: github.event_name == 'pull_request' && success()
+        uses: actions/github-script@v7
+        with:
+          script: |
+            const body = `### Automated PR Review & Verification
+
+            - **Monorepo Build**: Passed (\`npm run build\`)
+            - **Unit & Integration Tests**: Passed (\`npm test\`)
+            - **Documentation Compliance**: Verified (no prohibited box-drawing diagrams)
+
+            *This pull request has been automatically triaged by the Web Agent Proxy CI workflow.*`;
+
+            await github.rest.issues.createComment({
+              issue_number: context.issue.number,
+              owner: context.repo.owner,
+              repo: context.repo.repo,
+              body: body
+            });

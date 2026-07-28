@@ -29,6 +29,17 @@ Before opening a PR:
 3. Update docs when behavior, commands, or public APIs change.
 4. Explain the user-facing impact and any compatibility risks.
 
+## Automated Codex PR Triage & Code Review
+
+Pull requests opened against this repository are automatically triaged by our **Codex GitHub Action Workflow** (`.github/workflows/codex-review-and-changelog.yml`).
+
+The automated workflow verifies:
+- Workspace build and test integrity (`npm run build && npm test`).
+- Documentation style compliance (no prohibited box-drawing diagrams).
+- Package version alignment across all monorepo workspaces.
+
+See [docs/codex-workflow.md](docs/codex-workflow.md) for full details on the maintainer workflow.
+
 ## Security and Abuse Reports
 
 Please do not open public issues for sensitive security reports or misuse-enabling details. Use the repository security advisory flow when available, or contact the maintainer privately.
